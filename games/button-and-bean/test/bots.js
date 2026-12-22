@@ -115,11 +115,11 @@ const scripts = {
         yield b.steer(x, -59.6, (Math.hypot(dx, dz) < 4.2 && soon < 0.24) || (!p.ground && p.vy > 0));
       }
       yield* b.go(x, -59.6);
-      const s = b.i ? 0.8 : -0.8, aligned = (c) => () => Math.abs(c.x) < 3;
+      const s = b.i ? 0.8 : -0.8, aligned = (c) => () => Math.abs(c.x) < 3, meet = (a, c) => () => { const d = a.x - c.x, v = (a.x - a.px) - (c.x - c.px); return Math.abs(d) < 2.4 && d * v < 0; };
       yield* b.go(s, -61.6); yield* b.hopWhen(aligned(tr[0]), () => ({ x: tr[0].x + s, z: tr[0].z }));
-      yield* b.until(() => Math.abs(tr[0].x - tr[1].x) < 1.6); yield* b.hop(() => ({ x: tr[1].x + s, z: tr[1].z }));
-      yield* b.until(() => Math.abs(tr[1].x - tr[2].x) < 1.6); yield* b.hop(() => ({ x: tr[2].x + s, z: tr[2].z }));
-      yield* b.until(() => Math.abs(tr[2].x) < 1.8); yield* b.hop(s, -77.4);
+      yield* b.until(meet(tr[0], tr[1])); yield* b.hop(() => ({ x: tr[1].x + s, z: tr[1].z }), 0, true);
+      yield* b.until(meet(tr[1], tr[2])); yield* b.hop(() => ({ x: tr[2].x + s, z: tr[2].z }), 0, true);
+      yield* b.until(() => Math.abs(tr[2].x) < 3); yield* b.hop(s, -77.6, true);
     };
     const path = [[4.8, 4.4], [4.8, 0], [-4.8, 0], [-4.8, -4.2], [4.7, -4.7]]; let leg = 0;
     const tip = function* (b) {
