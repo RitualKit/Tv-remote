@@ -13,6 +13,16 @@ const COYOTE = 0.12, BUFFER = 0.13, MAXFALL = 24;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const approach = (v, t, d) => v < t ? Math.min(v + d, t) : Math.max(v - d, t);
 
+/* ---------- maths that is bit for bit the same in every browser ----------
+ * Two devices each run the whole simulation and only exchange button presses, so the results must match exactly.
+ * + - * / and sqrt are exact by standard; Math.sin and friends are not. */
+const PI = Math.PI, TAU2 = PI * 2;
+function sin(x) { x -= TAU2 * Math.floor(x / TAU2 + 0.5); if (x > PI / 2) x = PI - x; else if (x < -PI / 2) x = -PI - x; const q = x * x; return x * (1 + q * (-1 / 6 + q * (1 / 120 + q * (-1 / 5040 + q * (1 / 362880 + q * (-1 / 39916800 + q / 6227020800)))))); }
+const cos = x => sin(x + PI / 2);
+function atan(x) { let k = 1; for (let i = 0; i < 3; i++) { x = x / (1 + Math.sqrt(1 + x * x)); k *= 2; } const q = x * x; return k * x * (1 + q * (-1 / 3 + q * (1 / 5 + q * (-1 / 7 + q * (1 / 9 - q / 11))))); }
+function atan2(y, x) { if (x > 0) return atan(y / x); if (x < 0) return atan(y / x) + (y >= 0 ? PI : -PI); return y > 0 ? PI / 2 : y < 0 ? -PI / 2 : 0; }
+const hypot = (a, b, c) => Math.sqrt(a * a + b * b + (c === undefined ? 0 : c * c));
+
 /* ---------- colliders ---------- */
 function collider(o) {
   const c = Object.assign({ shape: 'box', x: 0, y: 0, z: 0, h: 1, hw: 1, hd: 1, r: 1, yaw: 0, sx: 0, sz: 0,
@@ -28,7 +38,7 @@ function topAt(c, x, z, r, prev) {
   let dx = x - cx, dz = z - cz;
   if (c.shape === 'cyl') return dx * dx + dz * dz <= (c.r + r) * (c.r + r) ? cy : null;
   if (c.shape === 'beam') {
-    const a = prev ? c.pyaw : c.yaw, s = Math.sin(a), k = Math.cos(a), lx = dx * k - dz * s, lz = dx * s + dz * k;
+    const a = prev ? c.pyaw : c.yaw, s = sin(a), k = cos(a), lx = dx * k - dz * s, lz = dx * s + dz * k;
     dx = lx; dz = lz;
   }
   const ex = Math.max(Math.abs(dx) - c.hw, 0), ez = Math.max(Math.abs(dz) - c.hd, 0);
@@ -40,7 +50,7 @@ function topAt(c, x, z, r, prev) {
 function sidePush(c, x, z, r) {
   const dx = x - c.x, dz = z - c.z;
   if (c.shape === 'cyl') {
-    const d = Math.hypot(dx, dz), pen = c.r + r - d;
+    const d = hypot(dx, dz), pen = c.r + r - d;
     if (pen <= 1e-6) return null;
     return d > 1e-6 ? { nx: dx / d, nz: dz / d, pen } : { nx: 0, nz: 1, pen };
   }
@@ -58,7 +68,7 @@ class World {
     this.cols = []; this.movers = []; this.crates = []; this.rails = []; this.plates = []; this.seesaws = [];
     this.tables = []; this.jacks = []; this.floes = []; this.icewalls = []; this.mallows = []; this.burners = [];
     this.dials = []; this.ghosts = []; this.sweepers = []; this.hooks = []; this.coins = []; this.checkpoints = [];
-    this.hints = []; this.decor = []; this.exit = null; this.done = false; this.exitT = 0; this.hugT = 0; this.deaths = 0; this.got = 0;
+    this.hints = []; this.decor = []; this.exit = null; this.done = false; this.exitT = 0; this.hugT = 0; this.deaths = 0; this.got = 0; this.tangle = 0;
     this.gravity = G * (level.gravity || 1); this.tether = level.tether || 0; this.killY = level.killY; this.powers = level.powers || null;
     level.build(this.builder());
     this.players = [0, 1].map(i => this.makePlayer(i));
@@ -67,7 +77,7 @@ class World {
   makePlayer(i) {
     const p = { i, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: Math.PI, ground: null, coyote: 0, buf: 0, air: 1, stun: 0, dead: 0, cp: 0,
       jumping: false, touch: null, power: false, powerP: false, hug: false, hooked: null, zip: false, sang: 0, lit: false, beam: null,
-      push: 0, pushing: false, squish: 0, mx: 0, mz: 0, jumpHeld: false, prevJump: false, prevPower: false };
+      push: 0, pushing: false, puffing: false, wasGround: false, landedOn: null, launched: false, wait: 0, gvx: 0, gvy: 0, gvz: 0, mx: 0, mz: 0, jumpHeld: false, prevJump: false, prevPower: false };
     p.col = collider({ shape: 'cyl', r: 0.42, h: H, oneWay: true, player: p });
     p.ox = p.oy = p.oz = 0; p.oyaw = p.yaw;
     return p;
@@ -93,7 +103,7 @@ class World {
       // signal: go a->b while the signals are on. loop: a<->b forever. dip: mostly down at b, briefly up at a. orbit: circle.
       mover: (c, m) => { const v = Object.assign({ c, mode: 'loop', speed: 3, period: 5, phase: 0, clock: 0, sleep: 0, sleepy: false, latch: false, a: [c.x, c.y, c.z], b: [c.x, c.y, c.z] }, m); c.mover = v; w.movers.push(v); w.moverPose(v, 0); savePrev(c); return v; },
       plate: (x, z, y, sig, o) => { const p = Object.assign({ x, y, z, r: 0.95, sig, down: false }, o); w.plates.push(p); return p; },
-      crate: (x, z, size, y, o) => { const c = add(collider(Object.assign({ x, z, hw: size / 2, hd: size / 2, h: size, y: y + size, weight: 1, axis: 'xz', look: 'crate', vy: 0, home: [x, y + size, z] }, o))); c.crate = true; c.push = [0, 0]; w.crates.push(c); return c; },
+      crate: (x, z, size, y, o) => { const c = add(collider(Object.assign({ x, z, hw: size / 2, hd: size / 2, h: size, y: y + size, weight: 1, axis: 'xz', look: 'crate', vy: 0, effort: 0, moving: false, home: [x, y + size, z] }, o))); c.crate = true; c.push = [0, 0]; w.crates.push(c); return c; },
       rail: (c, axis, to) => { const r = { c, axis, a: c[axis], b: to, v: 0, idle: 9, f: 0 }; c.rail = r; w.rails.push(r); return r; },
       seesaw: (x, z, len, wd, y, o) => { const c = add(collider(Object.assign({ shape: 'tilt', x, z, hw: len / 2, hd: wd / 2, y, h: 0.3, look: 'seesaw', oneWay: true }, o))); const s = { c, w: 0, max: 0.24, a: 0 }; c.seesaw = s; w.seesaws.push(s); return s; },
       table: (x, z, half, y, o) => { const c = add(collider({ shape: 'tilt', x, z, hw: half, hd: half, y, h: 0.4, look: 'table', oneWay: true })); const t = Object.assign({ c, u: 0, v: 0, du: 0, dv: 0, br: 0.42, walls: [], hole: [0, 0], hr: 0.62, in: false, spin: 0 }, o); c.table = t; w.tables.push(t); return t; },
@@ -105,11 +115,11 @@ class World {
       dial: (kind, x, y, z, sig, o) => { const d = Object.assign({ kind, x, y, z, sig, range: 3, hold: 4, charge: 0, t: 0 }, o); w.dials.push(d); return d; },
       ghost: (c) => { const g = { c, a: 0 }; c.ghost = g; c.on = false; w.ghosts.push(g); return c; },
       sweeper: (x, z, len, y, speed, o) => { const s = Object.assign({ x, y, z, len, speed, a: 0, th: 0.28, arms: 1, sleep: 0 }, o); w.sweepers.push(s); return s; },
-      hook: (x, y, z) => w.hooks.push({ x, y, z, by: null }),
+      hook: (x, y, z) => w.hooks.push({ x, y, z, by: null, until: -1 }),
       coin: (x, y, z) => w.coins.push({ x, y, z, got: false, id: w.coins.length }),
-      checkpoint: (x, z, y, wd, d) => w.checkpoints.push({ x, y, z, hw: (wd || 6) / 2, hd: (d || 3) / 2 }),
+      checkpoint: (x, z, y, wd, d) => w.checkpoints.push({ x, y, z, hw: (wd || 6) / 2, hd: (d || 3) / 2, lit: false }),
       hint: (x, z, r, a, b, o) => w.hints.push(Object.assign({ x, z, r, text: [a, b === undefined ? a : b] }, o)),
-      exit: (x, y, z, o) => { w.exit = Object.assign({ x, y, z, r: 1.9 }, o); },
+      exit: (x, y, z, o) => { w.exit = Object.assign({ x, y, z, r: 1.9, count: 0 }, o); },
       decor: (kind, x, y, z, o) => w.decor.push(Object.assign({ kind, x, y, z, s: 1, ry: 0 }, o)),
     };
     return B;
@@ -135,7 +145,7 @@ class World {
   }
   readInput(inputs) {
     this.players.forEach((p, i) => {
-      const n = inputs[i] || {}, m = Math.hypot(n.x || 0, n.z || 0), k = m > 1 ? 1 / m : 1;
+      const n = inputs[i] || {}, m = hypot(n.x || 0, n.z || 0), k = m > 1 ? 1 / m : 1;
       p.mx = (n.x || 0) * k; p.mz = (n.z || 0) * k;
       p.powerP = !!n.power && !p.prevPower; p.power = !!n.power && !p.dead; p.prevPower = !!n.power;
       p.buf = n.jump && !p.prevJump ? BUFFER : Math.max(0, p.buf - DT);
@@ -154,12 +164,12 @@ class World {
       a.lit = a.power;
       if (b.powerP && b.sang <= 0) {
         b.sang = 0.8; this.emit('sing', { p: 1, x: b.x, y: b.y, z: b.z });
-        const near = (o, r) => Math.hypot(o.x - b.x, o.z - b.z) < r;
+        const near = (o, r) => hypot(o.x - b.x, o.z - b.z) < r;
         for (const m of this.movers) if (m.sleepy && near(m.c, 17)) m.sleep = 5.5;
         for (const s of this.sweepers) if (s.sleepy && near(s, 17)) s.sleep = 5.5;
         for (const d of this.dials) if (d.kind === 'song' && near(d, d.range + 1.5)) this.charge(d, 1);
       }
-      if (a.lit) for (const d of this.dials) if (d.kind === 'light' && Math.hypot(d.x - a.x, d.y - a.y - 0.5, d.z - a.z) < d.range) this.charge(d, DT / 0.5);
+      if (a.lit) for (const d of this.dials) if (d.kind === 'light' && hypot(d.x - a.x, d.y - a.y - 0.5, d.z - a.z) < d.range) this.charge(d, DT / 0.5);
     }
     for (const d of this.dials) {
       if (d.t > 0) d.t -= DT; else d.charge = Math.max(0, d.charge - DT * 0.8);
@@ -167,7 +177,7 @@ class World {
     }
     // Floating light platforms are only solid inside Button's lantern light.
     for (const g of this.ghosts) {
-      const want = a.lit && Math.hypot(g.c.x - a.x, g.c.z - a.z) < this.lightR + 0.2;
+      const want = a.lit && hypot(g.c.x - a.x, g.c.z - a.z) < this.lightR + 0.2;
       g.a = approach(g.a, want ? 1 : 0, DT * (want ? 7 : 2.2)); g.c.on = g.a > 0.3;
     }
   }
@@ -177,10 +187,10 @@ class World {
     if (d.charge >= 1) { d.t = d.hold; if (!was) this.emit('dial', { x: d.x, y: d.y, z: d.z, kind: d.kind }); }
   }
   inPuff(p, x, z, extra) {
-    const dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
+    const dx = x - p.x, dz = z - p.z, d = hypot(dx, dz);
     if (d > 7.5 + extra) return false;
     if (d < 1.6 + extra) return true;
-    return (dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw)) / d > 0.6;
+    return (dx * sin(p.yaw) + dz * cos(p.yaw)) / d > 0.6;
   }
   puff(p, kind) {
     if (!p.power) return;
@@ -200,9 +210,9 @@ class World {
     if (!p.power) return;
     let best = null, score = 1e9;
     for (const r of this.rails) {
-      const dx = r.c.x - p.x, dy = r.c.y - p.y, dz = r.c.z - p.z, d = Math.hypot(dx, dy, dz);
+      const dx = r.c.x - p.x, dy = r.c.y - p.y, dz = r.c.z - p.z, d = hypot(dx, dy, dz);
       // Aim: whatever you face, and above all whatever your partner is riding.
-      const face = (dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw)) / (Math.hypot(dx, dz) || 1), mate = this.players[1 - p.i].ground === r.c;
+      const face = (dx * sin(p.yaw) + dz * cos(p.yaw)) / (hypot(dx, dz) || 1), mate = this.players[1 - p.i].ground === r.c;
       const q = d * (1.5 - face) * (mate ? 0.05 : 1);
       if (d < 23 && q < score) { score = q; best = r; }
     }
@@ -217,7 +227,7 @@ class World {
   moverPose(m, dt) {
     const c = m.c, [ax, ay, az] = m.a, [bx, by, bz] = m.b;
     if (m.mode === 'signal') {
-      const L = Math.hypot(bx - ax, by - ay, bz - az) || 1;
+      const L = hypot(bx - ax, by - ay, bz - az) || 1;
       let on = this.on(m.sig);
       if (m.latch) { if (on && !this.latched[m.key]) { this.latched[m.key] = true; this.emit('solve', { x: c.x, y: c.y, z: c.z }); } on = !!this.latched[m.key]; }
       if (m.rider) on = on && this.players && this.players.some(p => p.ground === c); // comes down for you, goes up with you
@@ -228,7 +238,7 @@ class World {
     if (m.sleep > 0) { m.sleep -= dt; return; }
     m.clock += dt;
     const u = (m.clock / m.period + m.phase) % 1;
-    if (m.mode === 'orbit') { const a = u * Math.PI * 2; c.x = ax + Math.cos(a) * m.radius; c.z = az + Math.sin(a) * m.radius; c.y = ay; return; }
+    if (m.mode === 'orbit') { const a = u * Math.PI * 2; c.x = ax + cos(a) * m.radius; c.z = az + sin(a) * m.radius; c.y = ay; return; }
     if (m.mode === 'spin') { c.yaw = u * Math.PI * 2; return; }
     let k;
     if (m.mode === 'dip') { const s = x => x * x * (3 - 2 * x); k = u < 0.3 ? 0 : u < 0.42 ? s((u - 0.3) / 0.12) : u < 0.86 ? 1 : 1 - s((u - 0.86) / 0.14); }
@@ -269,7 +279,7 @@ class World {
       s.w += (-tq * 7 - s.a * (tq ? 0 : 6) - s.w * 5) * DT;
       s.a += s.w * DT;
       if (Math.abs(s.a) > s.max) { s.a = Math.sign(s.a) * s.max; s.w = 0; }
-      s.c.sx = Math.tan(s.a);
+      s.c.sx = sin(s.a) / cos(s.a);
     }
     for (const t of this.tables) this.stepTable(t);
   }
@@ -282,8 +292,8 @@ class World {
     if (t.in) return;
     const roll = this.gravity * 5 / 7;
     t.du += -t.c.sx * roll * DT; t.dv += -t.c.sz * roll * DT;
-    const k = Math.exp(-0.7 * DT); t.du *= k; t.dv *= k;
-    const n = Math.max(1, Math.ceil(Math.hypot(t.du, t.dv) * DT / 0.1));
+    const k = (1 - 0.7 * DT); t.du *= k; t.dv *= k;
+    const n = Math.max(1, Math.ceil(hypot(t.du, t.dv) * DT / 0.1));
     for (let i = 0; i < n; i++) {
       t.u += t.du * DT / n; t.v += t.dv * DT / n;
       const lim = t.c.hw - 0.3 - t.br, hit = (nx, nz, pen) => {
@@ -294,7 +304,7 @@ class World {
       if (t.v < -lim) hit(0, 1, -lim - t.v); if (t.v > lim) hit(0, -1, t.v - lim);
       for (const [x, z, hw, hd] of t.walls) { const s = sidePush({ x, z, hw, hd }, t.u, t.v, t.br); if (s) hit(s.nx, s.nz, s.pen); }
     }
-    if (Math.hypot(t.u - t.hole[0], t.v - t.hole[1]) < t.hr) { t.in = true; t.u = t.hole[0]; t.v = t.hole[1]; t.du = t.dv = 0; this.sig[t.sig] = true; this.emit('solve', { x: t.c.x + t.u, y: t.c.y, z: t.c.z + t.v }); }
+    if (hypot(t.u - t.hole[0], t.v - t.hole[1]) < t.hr) { t.in = true; t.u = t.hole[0]; t.v = t.hole[1]; t.du = t.dv = 0; this.sig[t.sig] = true; this.emit('solve', { x: t.c.x + t.u, y: t.c.y, z: t.c.z + t.v }); }
   }
 
   /* ---------- crates ---------- */
@@ -417,8 +427,8 @@ class World {
     const c = p.ground; if (!c) return;
     if (!c.on) { p.ground = null; return; }
     let dx = c.x - c.px, dz = c.z - c.pz;
-    const dyaw = c.yaw - c.pyaw; let a = Math.atan2(Math.sin(dyaw), Math.cos(dyaw)) + (c.spin || 0) * DT;
-    if (a) { const rx = p.x - c.px, rz = p.z - c.pz, s = Math.sin(a), k = Math.cos(a); dx += rx * k + rz * s - rx; dz += rz * k - rx * s - rz; p.yaw += a; }
+    const dyaw = c.yaw - c.pyaw; let a = atan2(sin(dyaw), cos(dyaw)) + (c.spin || 0) * DT;
+    if (a) { const rx = p.x - c.px, rz = p.z - c.pz, s = sin(a), k = cos(a); dx += rx * k + rz * s - rx; dz += rz * k - rx * s - rz; p.yaw += a; }
     if (c.conv) { dx += c.conv[0] * DT; dz += c.conv[1] * DT; }
     p.gvx = dx / DT; p.gvz = dz / DT; p.gvy = (c.y - c.py) / DT;
     p.x += dx; p.z += dz;
@@ -439,7 +449,7 @@ class World {
       // In the air, extra speed from swings and moving platforms is kept for a while.
       const steer = (v, m) => approach(v, m * sp, DT * (was ? 58 : !m ? 15 : v * m > 0 && Math.abs(v) > Math.abs(m * sp) ? 7 : 30));
       p.vx = steer(p.vx, p.mx); p.vz = steer(p.vz, p.mz);
-      if (Math.hypot(p.mx, p.mz) > 0.12) { const t = Math.atan2(p.mx, p.mz), d = Math.atan2(Math.sin(t - p.yaw), Math.cos(t - p.yaw)); p.yaw += clamp(d, -14 * DT, 14 * DT); }
+      if (hypot(p.mx, p.mz) > 0.12) { const t = atan2(p.mx, p.mz), d = atan2(sin(t - p.yaw), cos(t - p.yaw)); p.yaw += clamp(d, -14 * DT, 14 * DT); }
     }
     // jumping
     if (p.buf > 0 && ctl) {
@@ -472,16 +482,16 @@ class World {
     }
     // sweeping arms knock you over unless you jump them
     for (const s of this.sweepers) if (s.sleep <= 0 && p.stun <= 0 && p.y < s.y + s.th * 2 && p.y + H > s.y) for (let k = 0; k < s.arms; k++) {
-      const a = s.a + k * Math.PI * 2 / s.arms, dx = p.x - s.x, dz = p.z - s.z, al = clamp(dx * Math.cos(a) + dz * Math.sin(a), 0, s.len), ex = dx - Math.cos(a) * al, ez = dz - Math.sin(a) * al;
-      if (Math.hypot(ex, ez) < R + s.th && al > 0.6) {
-        const side = Math.sign(s.speed); p.vx = -Math.sin(a) * side * 8; p.vz = Math.cos(a) * side * 8; p.vy = 6; p.stun = 0.4; p.ground = null; p.jumping = false; this.emit('ouch', { p: p.i, x: p.x, y: p.y, z: p.z }); break;
+      const a = s.a + k * Math.PI * 2 / s.arms, dx = p.x - s.x, dz = p.z - s.z, al = clamp(dx * cos(a) + dz * sin(a), 0, s.len), ex = dx - cos(a) * al, ez = dz - sin(a) * al;
+      if (hypot(ex, ez) < R + s.th && al > 0.6) {
+        const side = Math.sign(s.speed); p.vx = -sin(a) * side * 8; p.vz = cos(a) * side * 8; p.vy = 6; p.stun = 0.4; p.ground = null; p.jumping = false; this.emit('ouch', { p: p.i, x: p.x, y: p.y, z: p.z }); break;
       }
     }
     if (p.y < this.killY) this.kill(p, 'fall');
   }
   comeBack(p) {
     const o = this.players[1 - p.i], cp = Math.min(p.cp, o.cp), c = this.checkpoints[cp];
-    if (this.tether && !o.dead && Math.hypot(o.x - c.x, o.y - c.y, o.z - c.z) > this.tether - 2) {
+    if (this.tether && !o.dead && hypot(o.x - c.x, o.y - c.y, o.z - c.z) > this.tether - 2) {
       // Tied together: drop in on the partner as soon as they stand on something.
       if (!o.ground && (p.wait = (p.wait || 0) + DT) < 3) { p.dead = DT / 2; return; }
       p.wait = 0;
@@ -493,7 +503,7 @@ class World {
   separate() {
     const [a, b] = this.players; if (a.dead || b.dead || a.hooked || b.hooked) return;
     if (Math.abs(a.y - b.y) > H - 0.05) return;
-    let dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz); const min = 0.62;
+    let dx = b.x - a.x, dz = b.z - a.z, d = hypot(dx, dz); const min = 0.62;
     if (d >= min) return;
     if (d < 1e-4) { dx = 1; dz = 0; d = 1; }
     const k = Math.min((min - d) * 0.5, 0.05) / d;
@@ -513,7 +523,7 @@ class World {
     if (p.hooked) {
       const h = p.hooked, k = 0.25;
       p.x += (h.x - p.x) * k; p.y += (h.y - 1.25 - p.y) * k; p.z += (h.z - p.z) * k; p.vx = p.vy = p.vz = 0; p.ground = null; p.air = 1; p.zip = false;
-      if (Math.hypot(p.mx, p.mz) > 0.2) p.yaw = Math.atan2(p.mx, p.mz);
+      if (hypot(p.mx, p.mz) > 0.2) p.yaw = atan2(p.mx, p.mz);
       if (p.powerP) { p.hooked = null; h.by = null; h.until = this.t + 0.6; p.vy = 3; p.powerP = false; return false; }
       if (p.buf > 0) { p.hooked = null; h.by = null; h.until = this.t + 0.6; p.vy = JUMP; p.vx = p.mx * SPEED; p.vz = p.mz * SPEED; p.buf = 0; p.jumping = true; p.air = 1; this.emit('jump', { p: p.i, x: p.x, y: p.y, z: p.z }); return false; }
       return true;
@@ -521,14 +531,14 @@ class World {
     for (const h of this.hooks) if (h.by && h.by.hooked !== h) h.by = null;
     if (p.powerP) {
       let best = null, bd = 3.2;
-      for (const h of this.hooks) { if (h.by || h.until > this.t) continue; const d = Math.hypot(h.x - p.x, h.y - 0.8 - p.y, h.z - p.z); if (d < bd) { bd = d; best = h; } }
+      for (const h of this.hooks) { if (h.by || h.until > this.t) continue; const d = hypot(h.x - p.x, h.y - 0.8 - p.y, h.z - p.z); if (d < bd) { bd = d; best = h; } }
       if (best) { p.hooked = best; best.by = p; p.zip = false; this.emit('hook', { p: p.i, x: best.x, y: best.y, z: best.z }); return true; }
     }
     // hold to be reeled in to a partner who has something to hold on to
     const steady = !o.dead && (o.hooked || (o.ground && o.ground !== p.col));
     p.zip = false;
     if (p.power && steady && p.ground !== o.col) {
-      const dx = o.x - p.x, dy = o.y + (o.hooked ? 0.2 : 1.3) - p.y, dz = o.z - p.z, flat = Math.hypot(dx, dz), d = Math.hypot(dx, dy, dz);
+      const dx = o.x - p.x, dy = o.y + (o.hooked ? 0.2 : 1.3) - p.y, dz = o.z - p.z, flat = hypot(dx, dz), d = hypot(dx, dy, dz);
       if (flat > 1.3 || Math.abs(dy) > 1.6) {
         p.zip = true; p.ground = null; p.air = 1; p.jumping = false; const s = 10, k = 0.16;
         p.vx += (dx / d * s - p.vx) * k; p.vy += (dy / d * s - p.vy) * k; p.vz += (dz / d * s - p.vz) * k;
@@ -538,7 +548,7 @@ class World {
   }
   stepTether() {
     const [a, b] = this.players; if (a.dead || b.dead) return;
-    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = Math.hypot(dx, dy, dz), over = d - this.tether;
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = hypot(dx, dy, dz), over = d - this.tether;
     // Both dangling with the ribbon caught on a corner: nobody can climb out, so start again.
     this.tangle = over > 0.05 && !a.ground && !b.ground && !a.hooked && !b.hooked ? (this.tangle || 0) + DT : 0;
     if (this.tangle > 2) { this.kill(a, 'fall'); this.kill(b, 'fall'); this.tangle = 0; return; }
@@ -560,7 +570,7 @@ class World {
     const sums = {};
     for (const q of this.plates) {
       const was = q.down;
-      q.down = this.players.some(p => p.ground && !p.dead && Math.abs(p.y - q.y) < 0.25 && Math.hypot(p.x - q.x, p.z - q.z) < q.r) ||
+      q.down = this.players.some(p => p.ground && !p.dead && Math.abs(p.y - q.y) < 0.25 && hypot(p.x - q.x, p.z - q.z) < q.r) ||
         this.crates.some(c => Math.abs(c.y - c.h - q.y) < 0.2 && Math.abs(c.x - q.x) < c.hw && Math.abs(c.z - q.z) < c.hd);
       if (q.down !== was) this.emit(q.down ? 'press' : 'release', { x: q.x, y: q.y, z: q.z });
       sums[q.sig] = sums[q.sig] || q.down;
@@ -568,18 +578,38 @@ class World {
     for (const k in sums) this.sig[k] = sums[k];
     for (const p of this.players) {
       if (p.dead) continue;
-      for (const c of this.coins) if (!c.got && Math.hypot(c.x - p.x, c.y - p.y - 0.5, c.z - p.z) < 1.05) { c.got = true; this.got++; this.emit('coin', { p: p.i, x: c.x, y: c.y, z: c.z, id: c.id }); }
+      for (const c of this.coins) if (!c.got && hypot(c.x - p.x, c.y - p.y - 0.5, c.z - p.z) < 1.05) { c.got = true; this.got++; this.emit('coin', { p: p.i, x: c.x, y: c.y, z: c.z, id: c.id }); }
       if (p.ground) this.checkpoints.forEach((c, i) => { if (i > p.cp && Math.abs(p.x - c.x) < c.hw && Math.abs(p.z - c.z) < c.hd && Math.abs(p.y - c.y) < 1.2) { p.cp = i; if (!c.lit) { c.lit = true; this.emit('checkpoint', { x: c.x, y: c.y, z: c.z }); } } });
     }
-    const [a, b] = this.players, close = !a.dead && !b.dead && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 1.6;
-    if (close && a.hug && b.hug) { if (!this.hugT) { a.yaw = Math.atan2(b.x - a.x, b.z - a.z); b.yaw = a.yaw + Math.PI; } this.hugT += DT; if (Math.floor(this.hugT / 0.25) !== Math.floor((this.hugT - DT) / 0.25)) this.emit('hug', { x: (a.x + b.x) / 2, y: a.y + 1, z: (a.z + b.z) / 2 }); } else this.hugT = 0;
+    const [a, b] = this.players, close = !a.dead && !b.dead && hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 1.6;
+    if (close && a.hug && b.hug) { if (!this.hugT) { a.yaw = atan2(b.x - a.x, b.z - a.z); b.yaw = a.yaw + Math.PI; } this.hugT += DT; if (Math.floor(this.hugT / 0.25) !== Math.floor((this.hugT - DT) / 0.25)) this.emit('hug', { x: (a.x + b.x) / 2, y: a.y + 1, z: (a.z + b.z) / 2 }); } else this.hugT = 0;
     const e = this.exit;
     if (e && !this.done) {
-      const inn = p => !p.dead && p.ground && Math.hypot(p.x - e.x, p.z - e.z) < e.r && Math.abs(p.y - e.y) < 1.3;
+      const inn = p => !p.dead && p.ground && hypot(p.x - e.x, p.z - e.z) < e.r && Math.abs(p.y - e.y) < 1.3;
       e.count = this.players.filter(inn).length;
       this.exitT = e.count === 2 && (!e.hug || this.hugT > 0) ? this.exitT + DT : 0;
       if (this.exitT > (e.hug ? 1.2 : 0.5)) { this.done = true; this.emit('done', { x: e.x, y: e.y, z: e.z }); }
     }
+  }
+  /* Saving, restoring and comparing, for online play. References to other objects are kept as they are. */
+  parts() { return this._parts || (this._parts = [this.cols, this.movers, this.rails, this.plates, this.seesaws, this.tables, this.jacks, this.floes, this.icewalls, this.mallows, this.burners, this.dials, this.ghosts, this.sweepers, this.hooks, this.coins, this.checkpoints, this.players, this.players.map(p => p.col), [this.exit]].flat()); }
+  save() { return { o: this.parts().map(x => Object.assign({}, x)), sig: Object.assign({}, this.sig), latched: Object.assign({}, this.latched), w: [this.t, this.done, this.exitT, this.hugT, this.deaths, this.got, this.tangle] }; }
+  load(s) {
+    const P = this.parts(); for (let i = 0; i < P.length; i++) Object.assign(P[i], s.o[i]);
+    this.sig = Object.assign({}, s.sig); this.latched = Object.assign({}, s.latched); [this.t, this.done, this.exitT, this.hugT, this.deaths, this.got, this.tangle] = s.w; this.events.length = 0;
+  }
+  hash() {
+    let h = 2166136261; const n = new Float64Array(1), b = new Uint32Array(n.buffer), eat = v => { n[0] = v + 0; h = Math.imul(h ^ b[0], 16777619); h = Math.imul(h ^ b[1], 16777619); };
+    for (const p of this.players) [p.x, p.y, p.z, p.vx, p.vy, p.vz, p.yaw, p.cp, p.dead].forEach(eat);
+    for (const c of this.cols) { eat(c.x); eat(c.y); eat(c.z); eat(c.yaw); eat(c.on ? 1 : 0); } for (const t of this.tables) { eat(t.u); eat(t.v); } eat(this.t); eat(this.got);
+    return h >>> 0;
+  }
+  // The little that has to survive a restart: checkpoints, coins, opened gates.
+  progress() { return { cp: this.players.map(p => p.cp), got: this.coins.filter(c => c.got).map(c => c.id), on: Object.keys(this.latched).filter(k => this.latched[k]) }; }
+  resume(k) {
+    for (const id of k.got) if (this.coins[id] && !this.coins[id].got) { this.coins[id].got = true; this.got++; }
+    const keys = this.movers.filter(m => m.latch).map(m => m.key); for (const key of k.on) if (keys.includes(key)) this.latched[key] = true;
+    const cp = Math.min(this.checkpoints.length - 1, k.cp[0], k.cp[1]); this.checkpoints.forEach((c, i) => { if (i && i <= cp) c.lit = true; }); for (const p of this.players) { p.cp = cp; this.place(p, cp); }
   }
   // Way out of any muddle: both players back to the earlier of their two checkpoints, loose crates back home.
   regroup() {
@@ -588,6 +618,6 @@ class World {
     for (const p of this.players) { p.cp = cp; this.place(p, cp); this.emit('spawn', { p: p.i, x: p.x, y: p.y, z: p.z }); }
   }
 }
-const api = { World, DT, H, R, G, SPEED, topAt, sidePush, clamp };
+const api = { World, DT, H, R, G, SPEED, topAt, sidePush, clamp, hyp: hypot, sin, cos, atan2 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sim = api;
 })(typeof window !== 'undefined' ? window : globalThis);

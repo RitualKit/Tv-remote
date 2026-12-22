@@ -119,7 +119,7 @@ const scripts = {
       yield* b.go(s, -61.6); yield* b.hopWhen(aligned(tr[0]), () => ({ x: tr[0].x + s, z: tr[0].z }));
       yield* b.until(() => Math.abs(tr[0].x - tr[1].x) < 1.6); yield* b.hop(() => ({ x: tr[1].x + s, z: tr[1].z }));
       yield* b.until(() => Math.abs(tr[1].x - tr[2].x) < 1.6); yield* b.hop(() => ({ x: tr[2].x + s, z: tr[2].z }));
-      yield* b.hop(s, -77.4);
+      yield* b.until(() => Math.abs(tr[2].x) < 1.8); yield* b.hop(s, -77.4);
     };
     const path = [[4.8, 4.4], [4.8, 0], [-4.8, 0], [-4.8, -4.2], [4.7, -4.7]]; let leg = 0;
     const tip = function* (b) {
