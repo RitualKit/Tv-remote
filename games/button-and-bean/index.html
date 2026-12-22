@@ -5,6 +5,12 @@
 <title>Button and Bean</title>
 <meta name="claude:search" content="A cute 3D co-op platform puzzle game for two players, on one screen in split screen or each on their own device. A plush bunny called Button and a plush frog called Bean run, jump and solve puzzles together across five worlds: a picnic meadow, a cocoa kitchen, a toy box, a moonlit forest and a starlight sky. For couples and friends, with keyboard, gamepads or touch, in the spirit of It Takes Two. The camera changes with the place, from side on to bird's eye, and each player can switch to a close or first-person view.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#bfe6f5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grandstander:wght@600;800&family=Nunito:wght@600;800&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -30,13 +36,14 @@
 <section id="worlds" class="sheet" hidden><div class="box"><h2>Choose a world</h2><div id="list"></div><button data-back>Back</button></div></section>
 <section id="controls" class="sheet" hidden><div class="box"><h2>Controls</h2><div id="keys"></div><p id="pads"></p><div class="row"><button id="swap">Swap gamepads</button><button data-back>Back</button></div></div></section>
 <section id="pause" class="sheet" hidden><div class="box small"><h2 id="ptitle">Paused</h2><button id="resume" class="big">Keep playing</button><button id="regroup">Bring us back together</button><button id="restart">Start this world again</button><div class="row"><button id="pick2">Choose a world</button><button id="how2">Controls</button></div><div class="row"><button id="snd" aria-pressed="true">Sound on</button><button id="mus" aria-pressed="true">Music on</button></div><button id="gfx">Graphics</button><button id="quit">Leave this world</button></div></section>
-<section id="online" class="sheet" hidden><div class="box small"><h2>Play on two devices</h2><p id="ostate" role="status"></p><i id="owait" class="dots" hidden></i><div id="hosts"></div><div id="opick" class="row" hidden><button data-be="0">I am Button, the bunny</button><button data-be="1">I am Bean, the frog</button></div><button id="ocancel" hidden>Stop waiting</button><button id="oback">Back</button></div></section>
+<section id="online" class="sheet" hidden><div class="box small"><h2>Play on two devices</h2><p id="ostate" role="status"></p><i id="owait" class="dots" hidden></i><div id="hosts"></div><div id="ocode" hidden><b></b><button id="oshare" class="big">Send the link</button></div><p id="onew" hidden>Start a game and get a code:</p><div id="opick" class="row" hidden><button data-be="0">I am Button, the bunny</button><button data-be="1">I am Bean, the frog</button></div><form id="ojoin" hidden><label for="ocodein">Or type your partner's code:</label><div class="row"><input id="ocodein" maxlength="7" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go"><button>Join</button></div></form><button id="ocancel" hidden>Stop waiting</button><button id="oback">Back</button></div></section>
 <section id="left" class="sheet" hidden><div class="box small"><h2>On your own for a moment</h2><p id="ltext" role="status"></p><button id="lfind" class="big">Look for their game</button><button id="lhere">Carry on together on this screen</button><button id="lhome">Back to the title</button></div></section>
 <section id="won" class="sheet clear" hidden><div class="box small"><h2></h2><p id="stats"></p><div id="pieces"></div><button id="next" class="big">Next world</button><button id="again">Play this one again</button><button id="home">Back to the title</button></div></section>
 <script src="lib/three.min.js"></script>
 <script src="js/sim.js"></script>
 <script src="js/levels.js"></script>
 <script src="js/net.js"></script>
+<script src="js/link.js"></script>
 <script src="js/stage.js"></script>
 <script src="js/shapes.js"></script>
 <script src="js/looks.js"></script>

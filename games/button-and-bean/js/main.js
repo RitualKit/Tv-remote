@@ -5,9 +5,9 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; view.calm =
 const POWERS = { cocoa: ['Button: frosty breath', 'Bean: warm breath'], magnet: ['Button: magnet that pulls', 'Bean: magnet that pushes'], moon: ['Button: lantern', 'Bean: lullaby'], ribbon: ['Both: grab stars', 'Both: reel yourself in'] };
 const TINT = { meadow: ['#b5e893', '#5fa84a'], kitchen: ['#ffd0a8', '#a8623a'], toybox: ['#cfd3ff', '#7a78d8'], forest: ['#9fd8d2', '#2a5f86'], sky: ['#ffc6da', '#8a5fc0'] };
 let mode = 'title', world = null, cur = 0, acc = 0, last = 0, clock = 0, hintAt = ['', ''], introT = 0, winT = 0, ending = 0, auto = null, back = 'title', step = 0;
-let lobby = null, sess = null, me = 0, held = null, noteT = 0; // online: the pairing, the running session, who we are, where we were when the partner dropped out
+let link = null, lobby = null, sess = null, me = 0, held = null, noteT = 0; // online: the pairing, the running session, who we are, where we were when the partner dropped out
 const NAME = ['Button', 'Bean'], online = () => !!sess;
-let save = { won: {}, best: {}, time: {}, last: 0, view: [0, 0] }; try { save = Object.assign(save, JSON.parse(localStorage.getItem('button-and-bean') || '{}')); } catch (e) { /* storage is optional */ }
+let save = { won: {}, best: {}, time: {}, last: 0, view: [0, 0], code: '' }; try { save = Object.assign(save, JSON.parse(localStorage.getItem('button-and-bean') || '{}')); } catch (e) { /* storage is optional */ }
 if (!Array.isArray(save.view) || save.view.length !== 2 || !save.view.every(v => v === 0 || v === 1 || v === 2)) save.view = [0, 0];
 const store = () => { try { localStorage.setItem('button-and-bean', JSON.stringify(save)); } catch (e) { /* storage is optional */ } };
 const mins = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -94,30 +94,48 @@ document.querySelectorAll('.vb').forEach((b, i) => { b.onclick = () => { nextVie
 
 /* ---------- two devices ---------- */
 const other = () => NAME[1 - me];
-function endOnline() { if (lobby && lobby.role) lobby.leave(); sess = null; held = null; Input.solo = false; }
+function endOnline() { if (lobby && lobby.role) lobby.leave(); if (link && link.role) link.stop(); sess = null; held = null; Input.solo = false; }
 // Starting, restarting and changing worlds goes through whoever hosts, so both devices always do the same thing.
 function go(i) { if (online()) lobby.ask('level', i); else start(i); }
 const firstOpen = () => Math.max(0, Levels.findIndex(l => !save.won[l.id]));
 function lobbyText(t, wait) { $('ostate').textContent = t; $('owait').hidden = !wait; }
+const linkTrouble = () => link && { offline: 'Cannot reach the meeting point. Check the internet connection; trying again.', old: 'This browser cannot connect two devices. Try a newer one.' }[link.trouble];
 function drawLobby() {
-  if (mode !== 'online') return; const free = lobby && !lobby.dead && !lobby.role; $('opick').hidden = !free; $('ocancel').hidden = !(lobby && lobby.role);
-  $('hosts').replaceChildren(...(free ? lobby.hosts : []).map(h => { const b = el('button', `Join as ${NAME[1 - h.who]}. ${NAME[h.who]} is waiting for you`); b.className = 'big'; b.onclick = () => { lobby.join(h.peer); drawLobby(); }; return b; }));
-  if (!lobby) return; if (lobby.dead) return lobbyText('The live connection closed. Reload the page to try again.'); if (lobby.role === 'host') return lobbyText(`You are ${NAME[lobby.who]}. Now your partner opens this same game on their device, presses "Two devices", and joins you.`, true); if (lobby.role === 'guest') return lobbyText('Joining your partner', true);
+  if (mode !== 'online') return; const free = lobby && !lobby.dead && !lobby.role, busy = !!(link && link.role);
+  if (link && link.role === 'guest' && free && lobby.hosts.length) { lobby.join(lobby.hosts[0].peer); return; } // the code has been typed already, nothing left to ask
+  $('opick').hidden = !free || busy; $('onew').hidden = $('ojoin').hidden = !link || !free || busy; $('ocancel').hidden = !(lobby && (lobby.role || busy)); const waiting = link && link.role === 'host'; $('ocode').hidden = !waiting; if (waiting) $('ocode').querySelector('b').textContent = link.code;
+  $('hosts').replaceChildren(...(free && !link ? lobby.hosts : []).map(h => { const b = el('button', `Join as ${NAME[1 - h.who]}. ${NAME[h.who]} is waiting for you`); b.className = 'big'; b.onclick = () => { lobby.join(h.peer); drawLobby(); }; return b; }));
+  if (!lobby) return; if (lobby.dead) return lobbyText('The live connection closed. Reload the page to try again.');
+  if (link) {
+    if (busy && linkTrouble()) return lobbyText(linkTrouble(), true); if (link.role === 'host') return lobbyText(`You are ${NAME[lobby.who]}. Send your partner the link, or let them type this code under "Two devices":`, true);
+    if (link.role === 'guest') return lobbyText(lobby.role === 'guest' ? 'Joining your partner' : link.trouble === 'away' ? `Nobody is waiting at ${link.code} yet. Is the code right, and does your partner have the game open? Still trying.` : `Looking for ${link.code}`, true); return lobbyText('Each on your own device, wherever you are.');
+  }
+  if (lobby.role === 'host') return lobbyText(`You are ${NAME[lobby.who]}. Now your partner opens this same game on their device, presses "Two devices", and joins you.`, true); if (lobby.role === 'guest') return lobbyText('Joining your partner', true);
   lobbyText(lobby.hosts.length ? 'Someone is waiting to play.' : 'One of you picks who to be. The other opens this same game on their own device and joins.');
 }
+const joinUrl = () => `${location.href.split('#')[0]}#join=${link.code}`;
+async function shareCode() {
+  const b = $('oshare'), url = joinUrl(); try { if (navigator.share && Input.isTouch()) { await navigator.share({ title: 'Button and Bean', text: 'Come and play Button and Bean with me', url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch (e) { b.textContent = 'Read out the code instead'; } setTimeout(() => { b.textContent = 'Send the link'; }, 2500);
+}
+function dial(code) { code = Link.clean(code); if (!Link.valid(code)) { lobbyText(`A code has ${Link.LEN} letters and numbers. Have another look at it.`); return; } if (lobby.role) lobby.leave(); link.dial(code); $('ocodein').value = ''; $('ocodein').blur(); drawLobby(); }
+const script = src => new Promise((ok, no) => { const s = el('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
 let asking = false;
-async function openOnline() {
-  back = 'title'; show('online'); drawLobby(); if (lobby && !lobby.dead) return; if (asking) return; asking = true; lobbyText('Connecting', true); let room = null;
-  try { if (window.claude && window.claude.use) room = await window.claude.use('room'); } catch (e) { room = null; } asking = false;
+async function openOnline(code) {
+  back = 'title'; show('online'); drawLobby(); if (lobby && !lobby.dead) { if (typeof code === 'string') dial(code); return; } if (asking) return; asking = true; lobbyText('Connecting', true); let room = null;
+  try { if (window.claude && window.claude.use) room = await window.claude.use('room'); } catch (e) { room = null; }
+  if (!room && !(window.claude && window.claude.use)) try { if (!window.Peer) await script('lib/peerjs.min.js'); room = link = link || new Link(); link.onstate = () => { if (link.role === 'host') { save.code = link.code; store(); } drawLobby(); }; } catch (e) { room = null; } // an ordinary web address
+  asking = false;
   if (!room) { lobbyText('Playing from two devices works when you both open this game on claude.ai while signed in. If your partner cannot open it, invite them from the Share menu first. Sharing one screen always works.'); return; }
   lobby = new Net.Lobby(room, {
     start(s, l, e, keep) { if (!Levels[l]) return; const w = s.begin(e, Levels[l], keep); sess = s; me = lobby.who; held = null; Input.solo = true; Game.epochAt = Date.now(); start(l, keep, w); controls(); },
     joined() { const h = held; held = null; if (h) lobby.launch(h.l, h.k); else lobby.launch(firstOpen(), null); },
     command(what, arg) { if (!online()) return; if (what === 'level' && Levels[arg]) lobby.launch(arg, null); else if (what === 'regroup') lobby.launch(cur, note()); else if (what === 'sync' && Date.now() - Game.epochAt > 3000) lobby.launch(cur, note()); },
     refused() { drawLobby(); lobbyText('That game has already started with someone else.'); }, closed() { if (online()) this.left(); drawLobby(); }, change: drawLobby, emote: say,
-    left() { if (!sess) return; held = { l: cur, k: note(), done: winT > 0 }; if (held.done) held = { l: Math.min(cur + 1, Levels.length - 1), k: null }; const host = lobby.role === 'host'; sess = null; ending = 0; $('ltext').textContent = host ? `${other()} is no longer connected. Your place is kept: when they open the game and join again, you carry on together.` : `${other()} is no longer connected. When they are back, look for their game again.`; $('lfind').hidden = host; show('left'); },
-  }); drawLobby();
+    left() { if (!sess) { drawLobby(); return; } held = { l: cur, k: note(), done: winT > 0 }; if (held.done) held = { l: Math.min(cur + 1, Levels.length - 1), k: null }; const host = lobby.role === 'host'; sess = null; ending = 0; $('ltext').textContent = host ? `${other()} is no longer connected. Your place is kept: when they open the game and join again, you carry on together.` : `${other()} is no longer connected. When they are back, look for their game again.`; $('lfind').hidden = host; show('left'); },
+  }); if (link && typeof code === 'string') dial(code); else drawLobby();
 }
+const invited = () => { const m = /#join=(\w+)/.exec(location.hash); if (!m) return; history.replaceState(null, '', location.href.split('#')[0]); if (online()) return; endOnline(); titleScene(); openOnline(m[1]); }; addEventListener('hashchange', invited);
 setInterval(() => { if (lobby) lobby.tick(); }, 33);
 function netNote(dt) { // one quiet line under the bar when something is worth knowing
   const t = lobby.lost ? `Lost sight of ${other()}, waiting for them` : lobby.matePausing ? `${other()} is in the menu` : sess.waiting || !sess.heard ? `Waiting for ${other()}` : sess.ping > 350 ? 'Slow connection' : ''; noteT = t ? noteT + dt : 0; const shownT = noteT > 0.7 ? t : ''; if ($('net').textContent !== shownT) $('net').textContent = shownT; $('net').classList.toggle('on', noteT > 0.7);
@@ -199,21 +217,21 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && mod
 
 /* ---------- buttons ---------- */
 document.addEventListener('click', e => { if (e.target.closest('button')) Sound.fx({ t: 'ui' }); });
-$('play').onclick = () => start(firstOpen()); $('two').onclick = openOnline; $('pick').onclick = () => { back = 'title'; listWorlds(); show('worlds'); };
+$('play').onclick = () => start(firstOpen()); $('two').onclick = () => openOnline(); $('pick').onclick = () => { back = 'title'; listWorlds(); show('worlds'); };
 $('how').onclick = () => { back = 'title'; controls(); show('controls'); }; $('how2').onclick = () => { back = 'pause'; controls(); show('controls'); };
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { show(back); back = 'title'; }); $('swap').onclick = () => { Input.swap(); controls(); };
 $('menu').onclick = toggle; $('resume').onclick = toggle; $('regroup').onclick = () => { if (online()) return lobby.ask('regroup'); world.regroup(); show('play'); }; $('restart').onclick = () => go(cur); $('pick2').onclick = () => { back = 'pause'; listWorlds(); show('worlds'); };
 const home = () => { endOnline(); ending = 0; back = 'title'; titleScene(); show('title'); }; $('quit').onclick = $('home').onclick = $('lhome').onclick = home;
-document.querySelectorAll('[data-be]').forEach(b => { b.onclick = () => { lobby.host(+b.dataset.be); drawLobby(); }; }); $('ocancel').onclick = () => { lobby.leave(); drawLobby(); }; $('oback').onclick = home;
+document.querySelectorAll('[data-be]').forEach(b => { b.onclick = () => { if (link) { save.code = link.open(save.code); store(); } lobby.host(+b.dataset.be); drawLobby(); }; }); $('ocancel').onclick = () => { endOnline(); drawLobby(); }; $('oshare').onclick = shareCode; $('ojoin').onsubmit = e => { e.preventDefault(); dial($('ocodein').value); }; $('oback').onclick = home;
 $('lhere').onclick = () => { const h = held; start(h.l, h.k); }; $('lfind').onclick = () => { titleScene(); held = null; openOnline(); };
 $('gfx').onclick = () => { save.gfx = ((save.gfx || 0) + 1) % GFX.length; store(); detail(GFX[save.gfx][1]); gfx(); };
 $('next').onclick = () => { if (cur === Levels.length - 1) home(); else go(cur + 1); }; $('again').onclick = () => go(cur);
 [['snd', 'sound', 'Sound'], ['mus', 'music', 'Music']].forEach(([id, k, n]) => { $(id).onclick = () => { const v = !Sound.st[k]; Sound.set(k, v); $(id).setAttribute('aria-pressed', v); $(id).textContent = `${n} ${v ? 'on' : 'off'}`; }; });
 Input.onpause = toggle; Input.onlabels = () => { controls(); hintAt = ['', '']; }; Input.onblur = () => { if (mode === 'play' && !winT && !auto && !online()) show('pause'); };
 
-const Game = window.Game = { start, view, get world() { return world; }, get mode() { return mode; }, get ending() { return ending; }, get session() { return sess; }, get lobby() { return lobby; }, epochAt: 0, play: a => { auto = a; }, fixedQuality: false, draw: () => { const vs = views(); introT = 0; vs.forEach(v => view.cams[v.i].cam.updateMatrixWorld()); view.render(shown(vs), innerWidth, innerHeight); if (vs.length === 2 || online()) hud(vs); }, quality: q => detail((LITE ? [3, 1, 0] : [4, 2, 0])[q]) };
+const Game = window.Game = { start, view, get world() { return world; }, get mode() { return mode; }, get ending() { return ending; }, get session() { return sess; }, get lobby() { return lobby; }, get link() { return link; }, epochAt: 0, play: a => { auto = a; }, fixedQuality: false, draw: () => { const vs = views(); introT = 0; vs.forEach(v => view.cams[v.i].cam.updateMatrixWorld()); view.render(shown(vs), innerWidth, innerHeight); if (vs.length === 2 || online()) hud(vs); }, quality: q => detail((LITE ? [3, 1, 0] : [4, 2, 0])[q]) };
 view.setQuality(2); if (!GFX[save.gfx || 0]) save.gfx = 0; detail(GFX[save.gfx || 0][1]); gfx();
-const boot = d => { titleScene(); show('title'); const k = d && Levels[d.lvl] && Net.cleanKeep(d); if (k) start(d.lvl, k); requestAnimationFrame(frame); };
+const boot = d => { titleScene(); show('title'); const k = d && Levels[d.lvl] && Net.cleanKeep(d); if (k) start(d.lvl, k); invited(); requestAnimationFrame(frame); };
 const hot = window.claude && window.claude.hot; if (hot) hot.snapshot(() => !online() && (mode === 'play' || mode === 'pause') ? Object.assign({ lvl: cur }, note()) : {});
 if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data);
 }
