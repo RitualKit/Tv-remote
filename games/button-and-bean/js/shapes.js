@@ -4,7 +4,7 @@
 const T = THREE, tmp = new T.Object3D(), v = new T.Vector3(), nm = new T.Matrix3(), ca = new T.Color(), cb = new T.Color(), tv = new T.Vector3();
 const cache = {}, memo = (k, f) => cache[k] || (cache[k] = f());
 
-const { tag, tune, G } = Stage;
+const { tag, tune, G, LITE } = Stage, seg = (n, few) => LITE ? few : n; // corners on round things: normally, on phones
 // Every solid thing uses this: a physically based material whose surface is chosen piece by piece.
 const soft = (o, t) => tune(new T.MeshStandardMaterial(Object.assign({ roughness: 1, metalness: 1 }, o)), t);
 const matMain = soft({ vertexColors: true }, { sway: true }), matLeaf = soft({ vertexColors: true, side: T.DoubleSide }, { sway: true, flip: true, key: 'leaf' });
@@ -16,7 +16,7 @@ const glowing = (c, k, o) => { const m = new T.MeshBasicMaterial(Object.assign({
 function rbox(w, h, d, r) {
   r = Math.min(r, w / 2, h / 2, d / 2);
   return memo(`b${w.toFixed(2)},${h.toFixed(2)},${d.toFixed(2)},${r.toFixed(2)}`, () => {
-    const g = new T.BoxGeometry(1, 1, 1, 5, 5, 5), p = g.attributes.position, n = g.attributes.normal;
+    const g = new T.BoxGeometry(1, 1, 1, seg(5, 3), seg(5, 3), seg(5, 3)), p = g.attributes.position, n = g.attributes.normal;
     const f = (t, half) => { const a = Math.abs(t), s = Math.sign(t); return s * (a > 0.4 ? half : a > 0.2 ? half - r * 0.42 : half - r); };
     for (let i = 0; i < p.count; i++) {
       const x = f(p.getX(i), w / 2), y = f(p.getY(i), h / 2), z = f(p.getZ(i), d / 2);
@@ -31,31 +31,31 @@ function rbox(w, h, d, r) {
 function drum(r, h, b, r2) {
   r2 = r2 || r; b = Math.min(b, h / 2, r, r2);
   return memo(`d${[r, h, b, r2].map(x => x.toFixed(2))}`, () => {
-    const pts = [new T.Vector2(0.001, -h)], K = 4;
+    const pts = [new T.Vector2(0.001, -h)], K = seg(4, 2);
     for (let i = 0; i <= K; i++) { const a = -Math.PI / 2 + i / K * Math.PI / 2; pts.push(new T.Vector2(r2 - b + Math.cos(a) * b, -h + b + Math.sin(a) * b)); }
     for (let i = 0; i <= K; i++) { const a = i / K * Math.PI / 2; pts.push(new T.Vector2(r - b + Math.cos(a) * b, -b + Math.sin(a) * b)); }
     pts.push(new T.Vector2(0.001, 0));
-    return new T.LatheGeometry(pts, r > 3 ? 40 : 24);
+    return new T.LatheGeometry(pts, r > 3 ? 40 : seg(24, 16));
   });
 }
-const ball = (q) => memo('s' + (q || 0), () => new T.SphereGeometry(1, q === 2 ? 28 : q === 1 ? 8 : 16, q === 2 ? 20 : q === 1 ? 6 : 12));
-const dome = () => memo('dome', () => new T.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2));
-const cone = () => memo('cone', () => new T.ConeGeometry(1, 1, 16));
-const cylg = () => memo('cyl', () => new T.CylinderGeometry(1, 1, 1, 16));
-const ring = (t, arc) => memo('t' + t + (arc || ''), () => new T.TorusGeometry(1, t, 8, 28, arc || Math.PI * 2));
-const cap = (r, l) => memo(`c${r},${l}`, () => new T.CapsuleGeometry(r, l, 5, 12));
+const ball = (q) => memo('s' + (q || 0), () => new T.SphereGeometry(1, q === 2 ? seg(28, 20) : q === 1 ? seg(8, 6) : seg(16, 13), q === 2 ? seg(20, 14) : q === 1 ? seg(6, 4) : seg(12, 9)));
+const dome = () => memo('dome', () => new T.SphereGeometry(1, seg(20, 14), seg(10, 6), 0, Math.PI * 2, 0, Math.PI / 2));
+const cone = () => memo('cone', () => new T.ConeGeometry(1, 1, seg(16, 9)));
+const cylg = () => memo('cyl', () => new T.CylinderGeometry(1, 1, 1, seg(16, 10)));
+const ring = (t, arc) => memo('t' + t + (arc || ''), () => new T.TorusGeometry(1, t, seg(8, 6), seg(28, 20), arc || Math.PI * 2));
+const cap = (r, l) => memo(`c${r},${l}`, () => new T.CapsuleGeometry(r, l, seg(5, 2), seg(12, 7)));
 function flat(kind) {
   return memo('f' + kind, () => {
     const s = new T.Shape();
     if (kind === 'heart') { s.moveTo(0, -0.95); s.bezierCurveTo(-0.35, -0.6, -1, -0.2, -1, 0.35); s.bezierCurveTo(-1, 1, -0.2, 1.05, 0, 0.5); s.bezierCurveTo(0.2, 1.05, 1, 1, 1, 0.35); s.bezierCurveTo(1, -0.2, 0.35, -0.6, 0, -0.95); }
     else { for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 0.56 : 1; s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); } s.closePath(); }
-    const g = new T.ExtrudeGeometry(s, { depth: 0.24, bevelEnabled: true, bevelSize: 0.1, bevelThickness: 0.1, bevelSegments: 3, curveSegments: 10 }); g.translate(0, 0, -0.12); return g;
+    const g = new T.ExtrudeGeometry(s, { depth: 0.24, bevelEnabled: true, bevelSize: 0.1, bevelThickness: 0.1, bevelSegments: seg(3, 1), curveSegments: seg(10, 6) }); g.translate(0, 0, -0.12); return g;
   });
 }
 
 // Turned on a lathe: cups, jars, bottles, bells. pts: [radius, height] from the bottom up, smoothed.
-const turn = (key, pts, n) => memo('l' + key, () => { const c = new T.CatmullRomCurve3(pts.map(p => new T.Vector3(p[0], p[1], 0)), false, 'catmullrom', 0.35); return new T.LatheGeometry(c.getPoints(pts.length * 5).map(p => new T.Vector2(Math.max(0.001, p.x), p.y)), n || 36); });
-const tube = (key, pts, r, n) => memo('p' + key, () => new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(p => new T.Vector3(...p))), n || 20, r, 8));
+const turn = (key, pts, n) => memo('l' + key, () => { const c = new T.CatmullRomCurve3(pts.map(p => new T.Vector3(p[0], p[1], 0)), false, 'catmullrom', 0.35); return new T.LatheGeometry(c.getPoints(pts.length * seg(5, 3)).map(p => new T.Vector2(Math.max(0.001, p.x), p.y)), seg(n || 36, Math.min(n || 36, 20))); });
+const tube = (key, pts, r, n) => memo('p' + key, () => new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(p => new T.Vector3(...p))), n || 20, r, seg(8, 5)));
 // A leaf with a fold down the middle, one unit long, lying along +z.
 const leaf = () => memo('leaf', () => { const g = new T.BufferGeometry(), p = [], ix = []; for (let i = 0; i <= 4; i++) { const u = i / 4, w = Math.sin(Math.pow(u, 0.75) * Math.PI) * 0.36, y = Math.sin(u * 2.4) * 0.16; p.push(-w, y + w * 0.3, u, 0, y, u, w, y + w * 0.3, u); if (i) { const a = i * 3; ix.push(a - 3, a, a - 2, a - 2, a, a + 1, a - 2, a + 1, a - 1, a - 1, a + 1, a + 2); } } g.setAttribute('position', new T.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.computeVertexNormals(); return g; });
 // One tuft of grass, blades one unit high.

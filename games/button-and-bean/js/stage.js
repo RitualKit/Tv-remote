@@ -3,6 +3,9 @@
 (function (root) {
 'use strict';
 const T = THREE, V3 = (x, y, z) => new T.Vector3(x, y, z);
+// Phones and tablets get the same picture from cheaper parts: one texture read per surface instead of three, still things throw their
+// shadow once instead of every frame, fewer corners on round shapes. #lite and #full in the address force one or the other.
+const LITE = /lite/.test(location.hash) || (!/full/.test(location.hash) && matchMedia('(pointer: coarse)').matches);
 
 /* ---------- surfaces ----------
  * Every piece of geometry carries a small tag (attribute mt): what it is made of, roughness, metal (or glow when negative), texture scale.
@@ -32,6 +35,14 @@ vec3 hazed(vec3 c, vec3 dir, float len, float camY){
 const SHADOW = `
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
 float dep(sampler2D m, vec2 u){ return unpackRGBAToDepth(texture2D(m, u)); }
+#ifdef LITE
+float sunShadow(float nl){ // the near map only holds what moves, the far one all that stands still
+  vec3 a = vDirectionalShadowCoord[0].xyz, b = vDirectionalShadowCoord[1].xyz; float ang = ign(gl_FragCoord.xy) * 6.2832, s = 1.0, f = 1.0;
+  if (b.x > 0.0 && b.x < 1.0 && b.y > 0.0 && b.y < 1.0 && b.z < 1.0) { b.z += directionalLightShadows[1].shadowBias; f = 0.0; for (int i = 0; i < TAPS; i++) f += step(b.z, dep(directionalShadowMap[1], b.xy + vogel(i, float(TAPS), ang) * vec2(0.0024, 0.0012))); f /= float(TAPS); }
+  if (max(abs(a.x - 0.5), abs(a.y - 0.5)) < 0.49) { a.z += directionalLightShadows[0].shadowBias * (1.0 + 2.5 * (1.0 - nl)); s = 0.0; for (int i = 0; i < TAPS; i++) s += step(a.z, dep(directionalShadowMap[0], a.xy + vogel(i, float(TAPS), ang) * 0.0026)); s /= float(TAPS); }
+  return min(s, f);
+}
+#else
 float sunShadow(float nl){
   vec3 a = vDirectionalShadowCoord[0].xyz, b = vDirectionalShadowCoord[1].xyz; float ang = ign(gl_FragCoord.xy) * 6.2832, n = float(uTaps);
   float e = max(abs(a.x - 0.5), abs(a.y - 0.5)), k = 1.0 - smoothstep(0.40, 0.485, e), near = 1.0, far = 1.0;
@@ -43,6 +54,7 @@ float sunShadow(float nl){
   if (k < 1.0 && b.x > 0.0 && b.x < 1.0 && b.y > 0.0 && b.y < 1.0 && b.z < 1.0) { b.z += directionalLightShadows[1].shadowBias; far = 0.0; for (int i = 0; i < 6; i++) far += step(b.z, dep(directionalShadowMap[1], b.xy + vogel(i, 6.0, ang) * 0.0022)); far /= 6.0; }
   return mix(far, near, k);
 }
+#endif
 #else
 float sunShadow(float nl){ return 1.0; }
 #endif`;
@@ -61,24 +73,28 @@ function tune(m, o) {
   o = o || {}; const mode = o.fur ? 'fur' : o.grass ? 'grass' : 'std';
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, G, o.uniforms || {});
-    s.vertexShader = `attribute vec4 mt; varying vec4 vMt; varying vec3 vPo; varying vec3 vNo; varying vec3 vWp; varying float vK; uniform float uT; uniform vec3 uP[2];\n` + s.vertexShader
+    s.vertexShader = `${TABLE}\nflat varying vec4 vKa; flat varying float vKb; attribute vec4 mt; varying vec4 vMt; varying vec3 vPo; varying vec3 vNo; varying vec3 vWp; varying float vK; uniform float uT; uniform vec3 uP[2];\n` + s.vertexShader
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vMt = mt; vPo = position; vNo = normal; vK = 0.0;
+        vMt = mt; { int kd = int(mod(mt.x + 0.5, 32.0)); vKa = KA[kd]; vKb = KB[kd]; } vPo = position; vNo = normal; vK = 0.0;
         ${o.fur ? `vK = (float(gl_InstanceID) + 1.0) / ${f1(o.fur)}; transformed += (normal + vec3(0.0, -0.45, 0.0) * vK * vK) * vK * ${f1(o.len || 0.036)};` : ''}
         ${o.grass ? `vK = position.y; vec3 gw = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; float gs = sin(gw.x * 0.35 + gw.z * 0.22 + uT * 1.5) * 0.5 + sin(gw.x * 1.1 - gw.z * 0.8 + uT * 2.6) * 0.28;
           vec2 lean = vec2(0.10 + gs * 0.16, gs * 0.09); for (int i = 0; i < 2; i++) { vec3 d = gw - uP[i]; float q = max(0.0, 1.0 - length(d.xz) / 0.75) * step(abs(d.y), 0.7); lean += normalize(d.xz + 0.001) * q * 1.1; }` : ''}
         ${o.sway ? 'if (mod(mt.x, 32.0) > 17.5 && mod(mt.x, 32.0) < 18.5) transformed += vec3(sin(uT * 1.3 + position.z * 0.6 + position.y * 0.5), 0.5 * sin(uT * 1.9 + position.x * 0.8), cos(uT * 1.1 + position.x * 0.5)) * 0.05;' : ''}`)
       .replace('#include <project_vertex>', o.grass ? `vec4 gp = instanceMatrix * vec4(transformed, 1.0); gp.xz += lean * vK * vK * 0.32; gp.y -= dot(lean, lean) * vK * vK * 0.1; vec4 mvPosition = viewMatrix * modelMatrix * gp; gl_Position = projectionMatrix * mvPosition;` : '#include <project_vertex>')
       .replace('#include <fog_vertex>', `#include <fog_vertex>\n vec4 wp0 = vec4(transformed, 1.0);\n #ifdef USE_INSTANCING\n wp0 = instanceMatrix * wp0;\n #endif\n vWp = (modelMatrix * wp0).xyz;`);
-    s.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray uDet; uniform mat3 normalMatrix; varying vec4 vMt; varying vec3 vPo; varying vec3 vNo; varying vec3 vWp; varying float vK;\n` + s.fragmentShader
-      .replace('void main() {', COMMON + SHADOW + '\n' + TABLE + '\n' + (o.pars || '') + '\nvoid main() {')
+    s.fragmentShader = `${LITE ? `#define LITE\n#define TAPS ${o.grass ? 2 : 4}\n` : ''}precision highp sampler2DArray; flat varying vec4 vKa; flat varying float vKb; uniform sampler2DArray uDet; uniform mat3 normalMatrix; varying vec4 vMt; varying vec3 vPo; varying vec3 vNo; varying vec3 vWp; varying float vK;\n` + s.fragmentShader
+      .replace('void main() {', COMMON + SHADOW + '\n' + (o.pars || '') + '\nvoid main() {')
       .replace('#include <color_fragment>', `#include <color_fragment>
-        int kd = int(mod(vMt.x + 0.5, 32.0)), ax = int(vMt.x / 32.0 + 0.01); vec4 ka = KA[kd]; float glow = max(-vMt.z, 0.0);
+        int kd = int(mod(vMt.x + 0.5, 32.0)), ax = int(vMt.x / 32.0 + 0.01); vec4 ka = vKa; float glow = max(-vMt.z, 0.0);
         vec3 on = normalize(vNo), w3 = pow(abs(on), vec3(5.0)); w3 /= w3.x + w3.y + w3.z; vec3 q = vPo * vMt.w;
         vec2 ux = ax == 1 ? q.yz : q.zy, uy = ax == 2 ? q.zx : q.xz, uz = ax == 1 ? q.yx : q.xy; float ly = ka.x;
-        vec4 dx = texture(uDet, vec3(ux, ly)), dy = texture(uDet, vec3(uy, ly)), dz = texture(uDet, vec3(uz, ly)), dt = dx * w3.x + dy * w3.y + dz * w3.z;
-        float macro = texture(uDet, vec3((vPo.xz + vPo.y * 0.7) * 0.043, 15.0)).a, cav = dt.b;
-        diffuseColor.rgb *= mix(1.0, dt.a * 2.0, KB[kd] * 0.75) * mix(0.84, 1.14, macro) * mix(1.0, 0.45 + cav * 0.65, KB[kd]);
+        ${LITE ? (o.grass || o.fur ? 'vec4 dt = vec4(0.5), dx = dt, dy = dt, dz = dt; float macro = 0.5, cav = 0.6;' : `
+        // one read, from the side this spot faces most, with a dithered seam between sides
+        vec3 wn = w3 + (ign(gl_FragCoord.xy) - 0.5) * 0.3 * vec3(1.0, 0.0, -1.0), ge = dFdx(q), gf = dFdy(q); int sd3 = wn.x > wn.y && wn.x > wn.z ? 0 : wn.y > wn.z ? 1 : 2; w3 = vec3(sd3 == 0, sd3 == 1, sd3 == 2);
+        vec2 uv3 = sd3 == 0 ? ux : sd3 == 1 ? uy : uz, e1 = sd3 == 0 ? (ax == 1 ? ge.yz : ge.zy) : sd3 == 1 ? (ax == 2 ? ge.zx : ge.xz) : (ax == 1 ? ge.yx : ge.xy), e2 = sd3 == 0 ? (ax == 1 ? gf.yz : gf.zy) : sd3 == 1 ? (ax == 2 ? gf.zx : gf.xz) : (ax == 1 ? gf.yx : gf.xy);
+        vec4 dt = textureGrad(uDet, vec3(uv3, ly), e1, e2), dx = dt, dy = dt, dz = dt; float macro = texture(uDet, vec3((vPo.xz + vPo.y * 0.7) * 0.043, 15.0)).a, cav = dt.b;`) : `vec4 dx = texture(uDet, vec3(ux, ly)), dy = texture(uDet, vec3(uy, ly)), dz = texture(uDet, vec3(uz, ly)), dt = dx * w3.x + dy * w3.y + dz * w3.z;
+        float macro = texture(uDet, vec3((vPo.xz + vPo.y * 0.7) * 0.043, 15.0)).a, cav = dt.b;`}
+        diffuseColor.rgb *= mix(1.0, dt.a * 2.0, vKb * 0.75) * mix(0.84, 1.14, macro) * mix(1.0, 0.45 + cav * 0.65, vKb);
         if (kd == 19) { vec2 gq = (abs(on.y) > 0.5 ? vPo.xz : abs(on.x) > 0.5 ? vPo.zy : vPo.xy) * 0.55; vec2 st = smoothstep(vec2(0.24), vec2(0.26), abs(fract(gq) - 0.5)); diffuseColor.rgb = mix(vec3(0.93, 0.9, 0.86), diffuseColor.rgb, (st.x + st.y) * 0.5) * mix(0.8, 1.05, dt.a * 2.0 - 0.5); }
         if (kd == 21) { vec2 gq = (abs(on.y) > 0.5 ? vPo.xz : abs(on.x) > 0.5 ? vPo.zy : vPo.xy) * 0.5; vec2 ed = abs(fract(gq) - 0.5); float gr = smoothstep(0.485, 0.47, max(ed.x, ed.y)); diffuseColor.rgb = mix(vec3(0.55, 0.5, 0.47), diffuseColor.rgb * (0.92 + 0.16 * fract(sin(dot(floor(gq), vec2(12.98, 78.2))) * 437.5)), gr); }
         ${o.fur ? 'float hair = texture(uDet, vec3((w3.x > w3.y && w3.x > w3.z ? vPo.zy : w3.y > w3.z ? vPo.xz : vPo.xy) * 1.9, 10.0)).a; if (hair < vK * 0.86 + 0.06) discard; diffuseColor.rgb *= mix(0.7, 1.25, vK);' : ''}
@@ -90,6 +106,7 @@ function tune(m, o) {
           vec3 bump = (bx * w3.x + by * w3.y + bz * w3.z) * ka.y * 1.7; normal = normalize(normal + normalMatrix * bump * ${o.flip ? 'faceDirection' : '1.0'}); }${o.nrm || ''}`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * glow;' + (o.emit || ''))
       .replace('#include <lights_fragment_begin>', T.ShaderChunk.lights_fragment_begin.replace(DIRLOOP, SUNLOOP))
+      .replace('#include <lights_fragment_maps>', LITE ? T.ShaderChunk.lights_fragment_maps.replace('radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', o.grass || o.fur ? '' : 'if (material.roughness < 0.62) radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );') : '#include <lights_fragment_maps>')
       .replace('#include <opaque_fragment>', `
         { float nv = saturate(dot(normal, geometryViewDir)); vec3 sd = directionalLights[0].direction, sc = directionalLights[0].color * gSun, amb = reflectedLight.indirectDiffuse;
           float fz = pow(1.0 - nv, 2.4) * ka.z; outgoingLight += (amb * 1.6 + diffuseColor.rgb * sc * 0.30 * saturate(dot(normal, sd) * 0.7 + 0.45)) * fz * uRim;
@@ -131,7 +148,7 @@ void main(){ vec2 e = vec2(1.0 / 512.0, 0.0), c = lay(uv0); float dx = lay(uv0 +
 function details(r, quad) {
   const N = 512, LN = 16, data = new Uint8Array(N * N * 4 * LN), rt = new T.WebGLRenderTarget(N, N, { depthBuffer: false }), m = new T.ShaderMaterial({ uniforms: { L: { value: 0 } }, vertexShader: 'varying vec2 uv0; void main(){ uv0 = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: TEXFRAG, depthTest: false, depthWrite: false });
   for (let i = 0; i < LN; i++) { m.uniforms.L.value = i; quad(m, rt); r.readRenderTargetPixels(rt, 0, 0, N, N, data.subarray(i * N * N * 4, (i + 1) * N * N * 4)); }
-  rt.dispose(); m.dispose(); const t = new T.DataArrayTexture(data, N, N, LN); t.format = T.RGBAFormat; t.wrapS = t.wrapT = T.RepeatWrapping; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.generateMipmaps = true; t.anisotropy = Math.min(4, r.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return t;
+  rt.dispose(); m.dispose(); const t = new T.DataArrayTexture(data, N, N, LN); t.format = T.RGBAFormat; t.wrapS = t.wrapT = T.RepeatWrapping; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.generateMipmaps = true; t.anisotropy = Math.min(LITE ? 2 : 4, r.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return t;
 }
 
 /* ---------- after the scene ---------- */
@@ -140,10 +157,11 @@ const P = 'precision highp float; varying vec2 vUv;\n';
 const HALF = P + `#include <packing>
 uniform sampler2D tDepth, tSh; uniform mat4 iproj, iview, shM; uniform vec2 px; uniform vec3 uSun; uniform float near, far, R, shafts; uniform int uTaps, uMarch;
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+float bay(vec2 p){ return mod(p.x * 2.0 + p.y * 3.0, 4.0); }
 float z4(vec2 u){ return -perspectiveDepthToViewZ(texture2D(tDepth, u).x, near, far); }
-vec3 at(vec2 u){ float z = z4(u); vec4 p = iproj * vec4(u * 2.0 - 1.0, 1.0, 1.0); vec3 d = p.xyz / p.w; return d * (z / -d.z); }
+vec3 at(vec2 u){ u = (floor(clamp(u, vec2(0.0), vec2(0.9999)) / px + 0.25) + 0.5) * px; float z = z4(u); /* always the middle of a depth pixel: this pass is half as large, so it would read exactly on their borders, where rounding tips either way and shows as stripes */ vec4 p = iproj * vec4(u * 2.0 - 1.0, 1.0, 1.0); vec3 d = p.xyz / p.w; return d * (z / -d.z); }
 void main(){
-  vec3 p = at(vUv); float z = -p.z; vec2 cell = mod(gl_FragCoord.xy, 4.0); float n = ign(floor(gl_FragCoord.xy)), ao = 1.0;
+  vec3 p = at(vUv); float z = -p.z; vec2 cell = mod(gl_FragCoord.xy, 4.0); float n = (bay(mod(cell, 2.0)) * 4.0 + bay(floor(cell * 0.5)) + 0.5) / 16.0, ao = 1.0; // a pattern that repeats every 4 by 4 pixels, which is exactly what the blur after it evens out
   if (z < 70.0) {
     vec3 r = at(vUv + vec2(px.x, 0.0)), l = at(vUv - vec2(px.x, 0.0)), t = at(vUv + vec2(0.0, px.y)), b = at(vUv - vec2(0.0, px.y));
     vec3 dx = abs(r.z - p.z) < abs(l.z - p.z) ? r - p : p - l, dy = abs(t.z - p.z) < abs(b.z - p.z) ? t - p : p - b, N = normalize(cross(dx, dy)); float s = 0.0, k = float(uTaps);
@@ -187,12 +205,12 @@ class Stage {
       final: mk(FINAL, { tC: null, tA: null, tD: null, tB: null, px: v2(), on: new T.Vector4(1, 1, 1, 1), expo: 1, bloom: 0.12, uT: 0, vig: 0.35, sat: 1.08, con: 0.25, shaft: new T.Color(0, 0, 0), lift: V3(1, 1, 1), gain: V3(1, 1, 1), aoC: V3(0.1, 0.08, 0.12) }) };
     this.mirT = { value: null }; this.mirU = { value: new T.Vector4(1, 1, 0, 0) }; this.mcam = new T.PerspectiveCamera(); this.pm = new T.PMREMGenerator(r); this.scale = 1; this.setQuality(2); this.look = {};
   }
-  setQuality(q) { this.q = q; this.o = [{ msaa: 0, ao: 0, dof: 0, march: 0, levels: 3, taps: 5, px: 0.85e6, dpr: 1 }, { msaa: 2, ao: 7, dof: 0, march: 7, levels: 4, taps: 9, px: 1.5e6, dpr: 1.25 }, { msaa: 4, ao: 12, dof: 22, march: 12, levels: 5, taps: 16, px: 2.6e6, dpr: 2, mirror: 0.5 }][q]; G.uTaps.value = this.o.taps; this.m.half.uniforms.uTaps.value = this.o.ao; this.m.half.uniforms.uMarch.value = this.o.march; this.m.dof.uniforms.uTaps.value = Math.max(1, this.o.dof); this.free(); }
-  free() { if (this.t) { for (const k in this.t) [this.t[k]].flat().forEach(x => { if (x.depthTexture) x.depthTexture.dispose(); x.dispose(); }); } this.t = null; }
+  setQuality(q) { this.q = q; this.o = [{ msaa: 0, ao: 0, dof: 0, march: 0, levels: 3, taps: 5, px: 0.85e6, dpr: 1 }, { msaa: 2, ao: 7, dof: 0, march: 7, levels: 4, taps: 9, px: 1.5e6, dpr: 1.25 }, { msaa: 4, ao: 12, dof: 22, march: 12, levels: 5, taps: 16, px: 2.6e6, dpr: 2, mirror: 0.5 }][q]; if (LITE) this.o = Object.assign({}, this.o, q === 1 ? { ao: 5, march: 5, px: 1.1e6, dpr: 1.5 } : q === 2 ? { ao: 7, march: 7, msaa: 2, dof: 14, mirror: 0.33, px: 1.5e6 } : {}); G.uTaps.value = this.o.taps; this.m.half.uniforms.uTaps.value = this.o.ao; this.m.half.uniforms.uMarch.value = this.o.march; this.m.dof.uniforms.uTaps.value = Math.max(1, this.o.dof); this.free(); }
+  free() { for (const t of Object.values(this.sets || {})) for (const k in t) [t[k]].flat().forEach(x => { if (x.depthTexture) x.depthTexture.dispose(); x.dispose(); }); this.sets = {}; this.t = null; }
   targets(w, h) {
-    if (this.t && this.tw === w && this.th === h) return; this.free(); this.tw = w; this.th = h; const o = this.o, hf = (a, b, x) => new T.WebGLRenderTarget(Math.max(2, Math.round(a)), Math.max(2, Math.round(b)), Object.assign({ type: T.HalfFloatType, depthBuffer: false }, x));
+    const key = w + 'x' + h; if ((this.t = this.sets[key])) return; if (Object.keys(this.sets).length > 5) this.free(); const o = this.o, hf = (a, b, x) => new T.WebGLRenderTarget(Math.max(2, Math.round(a)), Math.max(2, Math.round(b)), Object.assign({ type: T.HalfFloatType, depthBuffer: false }, x));
     const main = hf(w, h, { depthBuffer: true, samples: o.msaa }); if (o.ao || o.dof) { main.depthTexture = new T.DepthTexture(w, h, T.UnsignedIntType); main.depthTexture.format = T.DepthFormat; }
-    const b = []; for (let i = 0; i < o.levels; i++) b.push(hf(w / 2 ** (i + 1), h / 2 ** (i + 1))); this.t = { main, half: hf(w / 2, h / 2), half2: hf(w / 2, h / 2), dof: hf(w / 2, h / 2), b, c: b.slice(0, -1).map(x => hf(x.width, x.height)) };
+    const b = []; for (let i = 0; i < o.levels; i++) b.push(hf(w / 2 ** (i + 1), h / 2 ** (i + 1))); this.t = this.sets[key] = { main, half: hf(w / 2, h / 2), half2: hf(w / 2, h / 2), dof: hf(w / 2, h / 2), b, c: b.slice(0, -1).map(x => hf(x.width, x.height)) };
   }
   // Image based light: the world's own sky, blurred for every roughness.
   environment(scene) { if (this.env) this.env.dispose(); const on = this.r.shadowMap.enabled; this.r.shadowMap.enabled = false; this.env = this.pm.fromScene(scene, 0.02, 0.1, 500); this.r.shadowMap.enabled = on; return this.env.texture; }
@@ -200,7 +218,7 @@ class Stage {
   // What the water sees: the scene from below the surface, drawn smaller and without the liquid itself.
   mirror(scene, cam, v, water, hide) {
     const r = this.r, w = Math.max(8, Math.round(v.w * this.d)), h = Math.max(8, Math.round(v.h * this.d)), U = this.mirU.value; U.set(w, h, 0, 0); if (!this.o.mirror) return; const k = this.o.mirror, mw = Math.round(w * k), mh = Math.round(h * k), y = water.position.y;
-    if (!this.mt || this.mt.width !== mw || this.mt.height !== mh) { if (this.mt) this.mt.dispose(); this.mt = new T.WebGLRenderTarget(mw, mh, { type: T.HalfFloatType }); }
+    const mk = 'm' + mw + 'x' + mh; this.mt = (this.sets[mk] || (this.sets[mk] = { mt: new T.WebGLRenderTarget(mw, mh, { type: T.HalfFloatType }) })).mt;
     const m = this.mcam, p = cam.position, d = cam.getWorldDirection(V3(0, 0, 0)), u = V3(0, 1, 0).applyQuaternion(cam.quaternion); m.position.set(p.x, 2 * y - p.y, p.z); m.up.set(-u.x, u.y, -u.z); m.up.set(u.x, -u.y, u.z).negate(); m.lookAt(p.x + d.x, 2 * y - p.y - d.y, p.z + d.z); m.updateMatrixWorld(); m.projectionMatrix.copy(cam.projectionMatrix);
     // tilt the near plane onto the surface, so nothing under water shows up
     const pl = new T.Plane(V3(0, 1, 0), -y + 0.02).applyMatrix4(m.matrixWorldInverse), c = new T.Vector4(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant), e = m.projectionMatrix.elements, q = new T.Vector4((Math.sign(c.x) + e[8]) / e[0], (Math.sign(c.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]); c.multiplyScalar(2 / c.dot(q)); e[2] = c.x; e[6] = c.y; e[10] = c.z + 1; e[14] = c.w; m.projectionMatrixInverse.copy(m.projectionMatrix).invert();
@@ -219,5 +237,5 @@ class Stage {
     this.quad(m.final, null, [Math.round(v.x * d), Math.round((H - v.y - v.h) * d), w, h]);
   }
 }
-root.Stage = Object.assign(Stage, { G, KIND, KINDS, tag, tune, COMMON });
+root.Stage = Object.assign(Stage, { LITE, G, KIND, KINDS, tag, tune, COMMON });
 })(window);

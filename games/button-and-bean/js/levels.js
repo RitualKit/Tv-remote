@@ -7,6 +7,7 @@ const levels = [];
 levels.push({
   id: 'meadow', name: 'Picnic meadow', line: 'Someone left the picnic out. The first piece of the music box is past the hill.', killY: -1.1, theme: 'meadow', powers: null,
   build(B) {
+    B.view(9, -3.5, 'low'); B.view(-48.5, -66, 'side'); B.view(-67, -82.5, 'wide'); B.view(-82.5, -98, 'top'); B.view(-100.5, -113, 'finale', { share: true });
     B.box(0, 0, 14, 14, 0, 4, 'grass'); B.checkpoint(0, 4, 0, 8, 4);
     B.hint(0, 3, 4, 'Move with {move}. Press {jump} to jump, and again in the air for a second hop.');
     B.hint(0, -5, 3, 'Hop along the stumps. Your shadow shows where you will land.');
@@ -57,6 +58,7 @@ levels.push({
 levels.push({
   id: 'kitchen', name: 'Cocoa kitchen', line: 'Button\'s breath is frosty. Bean\'s is warm as an oven. The river is hot chocolate.', killY: -0.9, theme: 'kitchen', powers: 'cocoa',
   build(B) {
+    B.view(-41.6, -53.4, 'top', { share: true }); B.view(-53.4, -61, 'side'); B.view(-72.4, -86, 'side', { yaw: 1.1, el: 0.36, far: 12 }); B.view(-89, -103.5, 'top', { share: true }); B.view(-120.5, -132, 'finale', { share: true });
     B.box(0, 0, 13, 13, 0, 4, 'wafer'); B.checkpoint(0, 4, 0, 8, 4);
     B.hint(0, -4, 4.5, 'Hold {power} to blow frost. Freeze stepping stones in the chocolate, then go together.', 'Your warm breath ({power}) would only melt these. Follow Button over the ice.');
     [[0, -9], [-2.4, -12.2], [0.4, -15.5], [2.8, -18.7], [0.2, -21.8], [-1.8, -25]].forEach(([x, z]) => B.floe(x, z, 1.35, -0.1));
@@ -100,6 +102,7 @@ levels.push({
 levels.push({
   id: 'toybox', name: 'Toy box', line: 'Button\'s magnet pulls. Bean\'s magnet pushes. Metal toys do as they are told.', killY: -9, theme: 'toybox', powers: 'magnet',
   build(B) {
+    B.view(-6.2, -23.8, 'side'); B.view(-44.4, -58, 'top', { share: true }); B.view(-62.4, -75, 'wide', { el: 0.72 }); B.view(-77.6, -95, 'top', { at: [0, 6, -86.5], el: 1.12, far: 19.5, share: true }); B.view(-101, -112, 'low', { far: 8.5 }); B.view(-117.5, -127, 'finale', { share: true });
     B.box(0, 0, 13, 13, 0, 3, 'block'); B.checkpoint(0, 4, 0, 8, 4);
     B.rail(B.box(0, -8.2, 3.2, 3.2, 0, 0.9, 'metal'), 'z', -22.2);
     B.hint(0, -4.5, 4, 'Ride the metal block first. Bean will push you across.', 'Hold {power} to push metal away. Send Button across, then let go and it rolls back.');
@@ -144,6 +147,7 @@ levels.push({
 levels.push({
   id: 'forest', name: 'Moonlit forest', line: 'Button carries the lantern. Bean knows the lullaby. Some paths are only there in the light.', killY: -2.5, theme: 'forest', powers: 'moon',
   build(B) {
+    B.view(9, -3.5, 'low'); B.view(-38.6, -54.8, 'top', { far: 16.5, share: true }); B.view(-67.4, -83, 'wide', { el: 0.8, share: true }); B.view(-107.8, -126.2, 'top', { el: 1.05, far: 15.5, share: true }); B.view(-130.5, -144, 'finale', { share: true });
     B.box(0, 0, 13, 13, 0, 4, 'moss'); B.checkpoint(0, 4, 0, 8, 4);
     B.hint(0, -4, 4.5, 'Hold {power} to raise the lantern. Moon petals are solid only in its light.', 'Stay close to the lantern. Out of its light, the petals fade.');
     [[0, -9.4], [2.4, -12.8], [-0.4, -16.2], [-2.6, -19.6], [0, -23]].forEach(([x, z]) => B.ghost(B.disc(x, z, 1.5, 0, 'petal')));
@@ -184,6 +188,7 @@ levels.push({
 levels.push({
   id: 'sky', name: 'Starlight sky', line: 'It is easy to float away up here, so you tied yourselves together.', killY: -13, theme: 'sky', powers: 'ribbon', gravity: 0.55, tether: 9,
   build(B) {
+    B.view(-29.5, -34, 'side', { far: 12.5 }); B.view(-44.8, -63.5, 'side', { far: 14, share: true }); B.view(-76.6, -89, 'top', { el: 0.78, far: 13.5, share: true }); B.view(-89, -103.6, 'top', { el: 1.1, far: 16, share: true }); B.view(-114.8, -134.5, 'round', {}); B.view(-136, -149, 'finale', { share: true });
     B.cyl(0, 0, 6.5, 0, 2, 'cloud'); B.checkpoint(0, 2.5, 0, 9, 6);
     B.hint(0, 1, 4.5, 'You weigh almost nothing here. The ribbon keeps you together.');
     B.disc(-1.5, -11.5, 2.2, 0.4, 'cloud'); B.disc(1.5, -18.5, 2.2, 1, 'cloud'); B.coin(-1.5, 2.4, -11.5);

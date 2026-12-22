@@ -68,7 +68,7 @@ class World {
     this.cols = []; this.movers = []; this.crates = []; this.rails = []; this.plates = []; this.seesaws = [];
     this.tables = []; this.jacks = []; this.floes = []; this.icewalls = []; this.mallows = []; this.burners = [];
     this.dials = []; this.ghosts = []; this.sweepers = []; this.hooks = []; this.coins = []; this.checkpoints = [];
-    this.hints = []; this.decor = []; this.exit = null; this.done = false; this.exitT = 0; this.hugT = 0; this.deaths = 0; this.got = 0; this.tangle = 0;
+    this.hints = []; this.views = []; this.decor = []; this.exit = null; this.done = false; this.exitT = 0; this.hugT = 0; this.deaths = 0; this.got = 0; this.tangle = 0;
     this.gravity = G * (level.gravity || 1); this.tether = level.tether || 0; this.killY = level.killY; this.powers = level.powers || null;
     level.build(this.builder());
     this.players = [0, 1].map(i => this.makePlayer(i));
@@ -118,6 +118,8 @@ class World {
       hook: (x, y, z) => w.hooks.push({ x, y, z, by: null, until: -1 }),
       coin: (x, y, z) => w.coins.push({ x, y, z, got: false, id: w.coins.length }),
       checkpoint: (x, z, y, wd, d) => w.checkpoints.push({ x, y, z, hw: (wd || 6) / 2, hd: (d || 3) / 2, lit: false }),
+      // From z0 to z1 the camera looks from somewhere else. Only for drawing: nothing in here may use it.
+      view: (z0, z1, kind, o) => w.views.push(Object.assign({ z0, z1, kind }, o)),
       hint: (x, z, r, a, b, o) => w.hints.push(Object.assign({ x, z, r, text: [a, b === undefined ? a : b] }, o)),
       exit: (x, y, z, o) => { w.exit = Object.assign({ x, y, z, r: 1.9, count: 0 }, o); },
       decor: (kind, x, y, z, o) => w.decor.push(Object.assign({ kind, x, y, z, s: 1, ry: 0 }, o)),

@@ -5,7 +5,7 @@ const { chromium } = require('playwright'), path = require('path');
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), p = await b.newPage({ viewport: { width: W, height: H } });
   p.on('console', m => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|deprecated|fonts|ERR_|Failed to load/.test(m.text())) console.log('console:', m.text().slice(0, 400)); }); p.on('pageerror', e => console.log('PAGE ERROR', e.message, (e.stack || '').split('\n')[1]));
   await p.route(/^https?:/, r => r.abort()); await p.addInitScript(() => { localStorage.setItem('button-and-bean', '{"gfx":3}'); });
-  await p.goto('file://' + path.resolve(__dirname, '../index.html')); await p.addScriptTag({ path: path.join(__dirname, 'bots.js') });
+  await p.goto('file://' + path.resolve(__dirname, '../index.html') + (process.env.HASH || '')); await p.addScriptTag({ path: path.join(__dirname, 'bots.js') });
   await p.evaluate(() => { Game.fixedQuality = true; Game.quality(1); });
   if (what === 'title') { await p.waitForTimeout(1500); await p.screenshot({ path: `${out}/title-${W}.png` }); }
   else {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Button and Bean</title>
-<meta name="claude:search" content="A cute 3D co-op platform puzzle game for two players, on one screen in split screen or each on their own device. A plush bunny called Button and a plush frog called Bean run, jump and solve puzzles together across five worlds: a picnic meadow, a cocoa kitchen, a toy box, a moonlit forest and a starlight sky. For couples and friends, with keyboard, gamepads or touch, in the spirit of It Takes Two.">
+<meta name="claude:search" content="A cute 3D co-op platform puzzle game for two players, on one screen in split screen or each on their own device. A plush bunny called Button and a plush frog called Bean run, jump and solve puzzles together across five worlds: a picnic meadow, a cocoa kitchen, a toy box, a moonlit forest and a starlight sky. For couples and friends, with keyboard, gamepads or touch, in the spirit of It Takes Two. The camera changes with the place, from side on to bird's eye, and each player can switch to a close or first-person view.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grandstander:wght@600;800&family=Nunito:wght@600;800&display=swap">
 <link rel="stylesheet" href="style.css">
@@ -11,8 +11,8 @@
 <body>
 <canvas id="c" aria-label="Game view"></canvas>
 <div id="hud" hidden>
-  <div class="half" id="h0"><p class="hint"></p><i class="mate"></i><b class="say"></b><b class="say"></b></div>
-  <div class="half" id="h1"><p class="hint"></p><i class="mate"></i><b class="say"></b><b class="say"></b></div>
+  <div class="half" id="h0"><button class="vb">View</button><p class="hint"></p><i class="mate"></i><b class="say"></b><b class="say"></b></div>
+  <div class="half" id="h1"><button class="vb">View</button><p class="hint"></p><i class="mate"></i><b class="say"></b><b class="say"></b></div>
   <div id="bar"><span id="coins"></span><button id="menu">Menu</button></div>
   <p id="net" role="status" hidden></p>
   <div id="emotes" hidden></div>

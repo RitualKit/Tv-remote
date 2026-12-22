@@ -4,10 +4,11 @@ const $ = id => document.getElementById(id), { World, DT } = Sim, view = new Vie
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; view.calm = calm;
 const POWERS = { cocoa: ['Button: frosty breath', 'Bean: warm breath'], magnet: ['Button: magnet that pulls', 'Bean: magnet that pushes'], moon: ['Button: lantern', 'Bean: lullaby'], ribbon: ['Both: grab stars', 'Both: reel yourself in'] };
 const TINT = { meadow: ['#b5e893', '#5fa84a'], kitchen: ['#ffd0a8', '#a8623a'], toybox: ['#cfd3ff', '#7a78d8'], forest: ['#9fd8d2', '#2a5f86'], sky: ['#ffc6da', '#8a5fc0'] };
-let mode = 'title', world = null, cur = 0, acc = 0, last = 0, clock = 0, hintAt = ['', ''], introT = 0, winT = 0, ending = 0, auto = null, back = 'title', step = 0, slow = 0, frames = 0;
+let mode = 'title', world = null, cur = 0, acc = 0, last = 0, clock = 0, hintAt = ['', ''], introT = 0, winT = 0, ending = 0, auto = null, back = 'title', step = 0;
 let lobby = null, sess = null, me = 0, held = null, noteT = 0; // online: the pairing, the running session, who we are, where we were when the partner dropped out
 const NAME = ['Button', 'Bean'], online = () => !!sess;
-let save = { won: {}, best: {}, time: {}, last: 0 }; try { save = Object.assign(save, JSON.parse(localStorage.getItem('button-and-bean') || '{}')); } catch (e) { /* storage is optional */ }
+let save = { won: {}, best: {}, time: {}, last: 0, view: [0, 0] }; try { save = Object.assign(save, JSON.parse(localStorage.getItem('button-and-bean') || '{}')); } catch (e) { /* storage is optional */ }
+if (!Array.isArray(save.view) || save.view.length !== 2 || !save.view.every(v => v === 0 || v === 1 || v === 2)) save.view = [0, 0];
 const store = () => { try { localStorage.setItem('button-and-bean', JSON.stringify(save)); } catch (e) { /* storage is optional */ } };
 const mins = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -18,16 +19,16 @@ function show(m) {
   $('emotes').hidden = !(online() && m === 'play'); if (lobby) { lobby.pausing = online() && !['play', 'won'].includes(m); lobby.say(); } if (m === 'pause') { $('ptitle').textContent = online() ? 'Menu' : 'Paused'; $('restart').textContent = online() ? 'Start this world again, both of us' : 'Start this world again'; }
   Input.capture = m === 'play'; const f = { title: 'play', pause: 'resume', won: 'next' }[m]; if (f) $(f).focus({ preventScroll: true }); else if (sheets.includes(m)) $(m).querySelector('button').focus(); else if (document.activeElement) document.activeElement.blur();
 }
-function titleScene() { world = new World(Levels[0]); for (let i = 0; i < 30; i++) world.step([{}, {}]); world.events.length = 0; view.load(world); Sound.song('title'); world.players.forEach((p, i) => { p.x = p.ox = i ? 0.62 : -0.62; p.z = p.oz = 3; p.yaw = p.oyaw = i ? -0.35 : 0.35; }); const won = Levels.filter(l => save.won[l.id]).length; $('play').textContent = won && won < 5 ? 'Keep going' : 'Play together'; }
+function titleScene() { world = new World(Levels[0]); for (let i = 0; i < 30; i++) world.step([{}, {}]); world.events.length = 0; view.load(world); FULL.forEach(k => view.setMode(k, 0)); Sound.song('title'); Sound.air(null); world.players.forEach((p, i) => { p.x = p.ox = i ? 0.62 : -0.62; p.z = p.oz = 3; p.yaw = p.oyaw = i ? -0.35 : 0.35; }); const won = Levels.filter(l => save.won[l.id]).length; $('play').textContent = won && won < 5 ? 'Keep going' : 'Play together'; }
 function start(i, keep, w) {
   cur = i; world = w || new World(Levels[i]); acc = 0; clock = 0; Input.endFrame(); if (!w) endOnline(); $('net').hidden = !w; winT = ending = 0; hintAt = ['', '']; view.load(world); save.last = i; store();
   if (keep) { if (!w) world.resume(keep); clock = keep.clock || 0; } else if (!calm) view.cams.forEach(c => { c.fly = 1; });
   const l = Levels[i], box = $('intro'); box.querySelector('h2').textContent = l.name; box.querySelector('p').textContent = l.line; box.querySelector('ul').replaceChildren(...(POWERS[l.powers] || ['Button: plush bunny', 'Bean: plush frog']).map(t => el('li', t))); box.classList.toggle('off', !!keep); introT = keep ? 0 : 6; if (Input.isTouch()) buildTouch();
-  coins(); Sound.song(l.id); show('play');
+  coins(); FULL.forEach(k => setView(k, save.view[k])); Sound.song(l.id); Sound.air(l.id); show('play');
 }
 const el = (t, s) => { const e = document.createElement(t); if (s !== undefined) e.textContent = s; return e; };
 const note = () => Object.assign(world.progress(), { clock });
-const coins = () => { $('coins').textContent = `${world.got} of ${world.coins.length}`; };
+let coinText = ''; const coins = () => { const t = `${world.got} of ${world.coins.length}`; if (t !== coinText) $('coins').textContent = coinText = t; };
 function win() {
   const l = Levels[cur]; save.won[l.id] = true; save.best[l.id] = Math.max(save.best[l.id] || 0, world.got); save.time[l.id] = Math.min(save.time[l.id] || 1e9, clock); store();
   const lastOne = cur === Levels.length - 1, h = $('won').querySelector('h2'); h.textContent = lastOne ? 'The music box plays again' : `${l.name}: done`;
@@ -41,7 +42,7 @@ function listWorlds() {
 }
 const key = (i, w) => { const t = Input.label(i, w); return w === 'move' ? document.createTextNode(t) : el('kbd', t); };
 function controls() {
-  $('keys').replaceChildren(...['Button, the bunny', 'Bean, the frog'].map((n, i) => { if (online() && i !== me) return ''; const s = el('section'), d = el('dl'); [['move', 'Run'], ['jump', 'Jump, twice for a second hop'], ['power', 'Use your power'], ['hug', 'Hug, when you both hold it'], ...(Input.isTouch() ? [] : [['emote', 'Say something']])].forEach(([k, t]) => { const dt = el('dt'), dd = el('dd', t); dt.append(key(i, k)); d.append(dt, dd); }); s.append(el('h3', n), d); return s; }));
+  $('keys').replaceChildren(...['Button, the bunny', 'Bean, the frog'].map((n, i) => { if (online() && i !== me) return ''; const s = el('section'), d = el('dl'); [['move', 'Run'], ['jump', 'Jump, twice for a second hop'], ['power', 'Use your power'], ['hug', 'Hug, when you both hold it'], ...(Input.isTouch() ? [] : [['view', 'Change your view']]), ...(Input.isTouch() ? [] : [['emote', 'Say something']])].forEach(([k, t]) => { const dt = el('dt'), dd = el('dd', t); dt.append(key(i, k)); d.append(dt, dd); }); s.append(el('h3', n), d); return s; }));
   const n = Input.padCount(); $('pads').textContent = online() ? 'You are playing from two devices, so the arrow keys, Enter and any gamepad on this device all move you.' : n === 0 ? 'Gamepads work too: connect one or two and press a button.' : n === 1 ? `One gamepad found. It plays ${Input.padOwner(0) ? 'Button' : 'Bean'}, and the other player uses the keyboard.` : 'Two gamepads found, one for each of you.'; $('swap').hidden = !n || online();
 }
 function hintText(i, s) { const box = $('h' + i).querySelector('.hint'); box.replaceChildren(...s.split(/(\{\w+\})/).map(t => /^\{/.test(t) ? key(i, t.slice(1, -1)) : document.createTextNode(t))); }
@@ -53,18 +54,21 @@ function views() {
   if (W >= H) { const w = Math.floor((W - g) / 2); return FULL.map(i => ({ i, x: i * (w + g), y: 0, w, h: H })); } const h = Math.floor((H - g) / 2); return FULL.map(i => ({ i, x: 0, y: i * (h + g), w: W, h }));
 }
 const v3 = new THREE.Vector3();
+let laid = ''; const put = (e, k, v) => { if (e['_' + k] !== v) { e['_' + k] = v; e.style[k] = v; } }; // touch the page only when something changed
+function spot(x, y, z, v) { // where a place in the world is inside one half: [x, y] in pixels, and whether it can be seen
+  const W = innerWidth, H = innerHeight, one = shown([0, 0]).length === 1 && !online(); v3.set(x, y, z).project(view.cams[one ? 0 : v.i].cam); const seen = v3.z < 1 && Math.abs(v3.x) < 1 && Math.abs(v3.y) < 1; return one ? [(v3.x * 0.5 + 0.5) * W - v.x, (0.5 - v3.y * 0.5) * H - v.y, seen, v3.z > 1] : [(v3.x * 0.5 + 0.5) * v.w, (0.5 - v3.y * 0.5) * v.h, seen, v3.z > 1];
+}
 function hud(vs) {
-  FULL.forEach(i => { $('h' + i).hidden = !vs.some(v => v.i === i); });
-  vs.forEach(v => { const i = v.i;
-    const h = $('h' + i), st = h.style; st.left = v.x + 'px'; st.top = v.y + 'px'; st.width = v.w + 'px'; st.height = v.h + 'px';
-    const p = world.players[i], box = h.querySelector('.hint'); let best = '', bd = 1e9; for (const q of world.hints) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < q.r && d / q.r < bd) { bd = d / q.r; best = q.text[i]; } }
+  const key = JSON.stringify(vs); if (key !== laid) { laid = key; FULL.forEach(i => { $('h' + i).hidden = !vs.some(v => v.i === i); }); document.body.classList.toggle('solo', vs.length === 1); for (const v of vs) { const st = $('h' + v.i).style; st.left = v.x + 'px'; st.top = v.y + 'px'; st.width = v.w + 'px'; st.height = v.h + 'px'; } }
+  for (const v of vs) {
+    const i = v.i, h = $('h' + i), p = world.players[i], box = h.querySelector('.hint'); let best = '', bd = 1e9; for (const q of world.hints) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < q.r && d / q.r < bd) { bd = d / q.r; best = q.text[i]; } }
     if (best !== hintAt[i]) { hintAt[i] = best; if (best) hintText(i, best); } box.classList.toggle('on', !!best && (introT < 1 || v.h > 640));
     // little pin that points to a partner who is out of view
-    const o = world.players[1 - i], pin = h.querySelector('.mate'); v3.set(o.x, o.y + 0.7, o.z).project(view.cams[i].cam); const behind = v3.z > 1, out = behind || Math.abs(v3.x) > 1 || Math.abs(v3.y) > 1;
-    pin.style.display = out && !o.dead && !(view.cams[i].fly > 0.1) ? 'block' : 'none'; if (out) { let x = behind ? -v3.x : v3.x, y = behind ? -v3.y : v3.y; const k = 1 / Math.max(Math.abs(x), Math.abs(y), 1e-3); x *= k; y *= k; pin.style.left = v.w / 2 + x * (v.w / 2 - 34) + 'px'; pin.style.top = v.h / 2 - y * (v.h / 2 - 34) + 'px'; pin.style.transform = `rotate(${Math.atan2(-y, x) * 180 / Math.PI + 135 - 0}deg)`; }
+    const o = world.players[1 - i], pin = h.querySelector('.mate'), at = spot(o.x, o.y + 0.7, o.z, v), out = !at[2] && !o.dead && !view.join && !(view.cams[i].fly > 0.1); put(pin, 'display', out ? 'block' : 'none');
+    if (out) { let x = at[0] / v.w * 2 - 1, y = 1 - at[1] / v.h * 2; if (at[3]) { x = -x; y = -y; } const k = 1 / Math.max(Math.abs(x), Math.abs(y), 1e-3); x *= k; y *= k; put(pin, 'transform', `translate(${(v.w / 2 + x * (v.w / 2 - 34)).toFixed(0)}px, ${(v.h / 2 - y * (v.h / 2 - 34)).toFixed(0)}px) rotate(${(Math.atan2(-y, x) * 180 / Math.PI + 135).toFixed(0)}deg)`); }
     // speech bubbles
-    says.forEach((q, k) => { const b = h.querySelectorAll('.say')[k]; if (!q || q.t <= 0) { b.style.opacity = 0; return; } const g = view.plush[k].root.position; v3.set(g.x, g.y + 1.75, g.z).project(view.cams[i].cam); const away = v3.z > 1; b.textContent = SAYS[q.k][0]; b.style.opacity = Math.min(1, q.t * 3); b.style.left = Math.max(60, Math.min(v.w - 60, (away ? 0.5 : v3.x * 0.5 + 0.5) * v.w)) + 'px'; b.style.top = Math.max(110, Math.min(v.h - 20, (away ? 0.5 : 0.5 - v3.y * 0.5) * v.h)) + 'px'; });
-  });
+    says.forEach((q, k) => { const b = h.querySelectorAll('.say')[k]; if (!q || q.t <= 0) { put(b, 'opacity', '0'); return; } if (b._k !== q.k) { b._k = q.k; b.textContent = SAYS[q.k][0]; } const g = view.plush[k].root.position, s = spot(g.x, g.y + 1.75, g.z, v), own = k === i && view.cams[i].mode === 2; let x = s[0], y = s[1]; if (own) { x = v.w / 2; y = v.h * 0.72; } else if (!view.joined) { x = Math.max(60, Math.min(v.w - 60, s[3] ? v.w / 2 : x)); y = Math.max(110, Math.min(v.h - 20, s[3] ? v.h / 2 : y)); } put(b, 'opacity', Math.min(1, q.t * 3).toFixed(2)); put(b, 'transform', `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px) translate(-50%, -100%)`); });
+  }
 }
 
 /* ---------- little messages ---------- */
@@ -75,6 +79,18 @@ function say(who, k) {
 }
 Input.onemote = (i, k) => { if (mode !== 'play') return; if (online()) lobby.emote(k); else say(i, k); };
 SAYS.forEach(([t], k) => { const b = document.createElement('button'); b.textContent = t; b.onpointerdown = e => { e.preventDefault(); if (lobby && online()) lobby.emote(k); }; $('emotes').append(b); });
+
+const FLOOR = { meadow: 'soft', kitchen: 'hard', toybox: 'wood', forest: 'soft', sky: 'cloud' }, WOOD = /wood|plank|bridge|stump|log|train|block|seesaw/;
+view.onstep = (i, look) => { if (mode !== 'play') return; const [a, b] = world.players, far = online() && i !== me ? Math.min(1, 6 / (6 + Math.hypot(a.x - b.x, a.z - b.z))) : 1; Sound.foot(WOOD.test(look) ? 'wood' : FLOOR[Levels[cur].id], far); };
+
+/* ---------- ways of looking ---------- */
+const setView = (i, m) => { view.setMode(i, m); save.view[i] = m; document.querySelectorAll('.vb').forEach((b, k) => { const t = View.VIEWS[save.view[k]]; if (b.textContent !== t) { b.textContent = t; b.setAttribute('aria-label', `${NAME[k]}'s view: ${t}. Press to change`); } }); };
+const nextView = i => { if (online()) i = me; if (!world || !['play', 'pause'].includes(mode)) return; setView(i, (save.view[i] + 1) % View.VIEWS.length); store(); };
+document.querySelectorAll('.vb').forEach((b, i) => { b.onclick = () => { nextView(i); b.blur(); }; }); Input.onview = nextView;
+{ // drag anywhere on the picture to look round
+  const held = new Map(), cv = $('c'); cv.addEventListener('pointerdown', e => { if (mode !== 'play') return; const v = views().find(v => e.clientX >= v.x && e.clientX < v.x + v.w && e.clientY >= v.y && e.clientY < v.y + v.h); if (!v) return; held.set(e.pointerId, [v.i, e.clientX, e.clientY]); try { cv.setPointerCapture(e.pointerId); } catch (x) { /* pointer already gone */ } });
+  cv.addEventListener('pointermove', e => { const q = held.get(e.pointerId); if (!q) return; Input.drag(q[0], e.clientX - q[1], e.clientY - q[2]); q[1] = e.clientX; q[2] = e.clientY; }); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) cv.addEventListener(t, e => held.delete(e.pointerId));
+}
 
 /* ---------- two devices ---------- */
 const other = () => NAME[1 - me];
@@ -104,13 +120,13 @@ async function openOnline() {
 }
 setInterval(() => { if (lobby) lobby.tick(); }, 33);
 function netNote(dt) { // one quiet line under the bar when something is worth knowing
-  const t = lobby.lost ? `Lost sight of ${other()}, waiting for them` : lobby.matePausing ? `${other()} is in the menu` : sess.waiting || !sess.heard ? `Waiting for ${other()}` : sess.ping > 350 ? 'Slow connection' : ''; noteT = t ? noteT + dt : 0; $('net').textContent = noteT > 0.7 ? t : ''; $('net').classList.toggle('on', noteT > 0.7);
+  const t = lobby.lost ? `Lost sight of ${other()}, waiting for them` : lobby.matePausing ? `${other()} is in the menu` : sess.waiting || !sess.heard ? `Waiting for ${other()}` : sess.ping > 350 ? 'Slow connection' : ''; noteT = t ? noteT + dt : 0; const shownT = noteT > 0.7 ? t : ''; if ($('net').textContent !== shownT) $('net').textContent = shownT; $('net').classList.toggle('on', noteT > 0.7);
 }
 
 /* ---------- loop ---------- */
-const steer = i => { const n = Input.read(i), a = view.cams[i].yaw, s = Math.sin(a), c = Math.cos(a); return { x: n.x * c + n.z * s, z: n.z * c - n.x * s, jump: n.jump, power: n.power, hug: n.hug, ox: n.ox, oy: n.oy, skip: view.cams[i].fly < 0.85 && !!(n.jump || n.x || n.z) }; };
+const steer = i => { const n = Input.read(i), eyes = view.cams[i].mode === 2, a = view.heading(i, n.x, n.z), s = Math.sin(a), c = Math.cos(a), x = eyes ? n.x * 0.45 : n.x; return { x: x * c + n.z * s, z: n.z * c - x * s, jump: n.jump, power: n.power, hug: n.hug, look: { x: n.ox, y: n.oy, tx: n.tx, ty: n.ty, sx: n.x, sz: n.z, skip: view.cams[i].fly < 0.85 && !!(n.jump || n.x || n.z) } }; };
 function stepOnline(dt) {
-  const inp = [null, null]; inp[me] = mode === 'play' ? steer(me) : { ox: 0, oy: 0 }; acc = sess.update(dt, auto ? auto.next : inp[me]) * DT; if (sess.ran) Input.endFrame(); if (!sess.doneFor) clock += sess.ran * DT;
+  const inp = [null, null]; inp[me] = mode === 'play' ? steer(me) : {}; acc = sess.update(dt, auto ? auto.next : inp[me]) * DT; if (sess.ran) Input.endFrame(); if (!sess.doneFor) clock += sess.ran * DT;
   if (sess.events.length) { view.events(sess.events); for (const e of sess.events) Sound.fx(e); sess.events.length = 0; } coins(); netNote(dt);
   if (sess.desync && !sess.doneFor && !sess.asked) { sess.asked = true; lobby.ask('sync'); }
   after(dt, sess && sess.doneFor); return inp;
@@ -132,6 +148,7 @@ function dance(dt) { // the last scene: round and round on the music box
   $('hud').hidden = true; view.exit.rings.forEach(r => r.visible = false); const c = view.cams[0].cam, a = 0.5 + ending * 0.12, side = innerWidth > innerHeight ? 1.5 : 0, low = side ? 0 : 0.9; c.position.set(e.x + Math.sin(a) * 6.4, e.y + 2.1, e.z + Math.cos(a) * 6.4); c.lookAt(e.x - Math.cos(a) * side, e.y + 1.35 - low, e.z + Math.sin(a) * side);
 }
 function titleCam(dt, W, H) { const c = view.cams[0], cam = c.cam, t = view.time, tall = W < H, off = tall ? 0 : 1.75; c.look.set(0, 0, 3); cam.position.set(Math.sin(t * 0.18) * 0.5 - off * 0.55, 1.25, 7.9 + (tall ? 1.4 : 0)); cam.lookAt(-off * 0.75, tall ? 0.1 : 0.85, 3); }
+const shown = vs => vs.length === 2 && view.joined ? [{ i: 0, x: 0, y: 0, w: innerWidth, h: innerHeight }] : vs; // split screen or, for a while, one picture
 let menuHeld = true;
 function padMenu() {
   const m = Input.menu(), any = m.up || m.down || m.ok || m.start; if (!any) { menuHeld = false; return; } if (menuHeld) return; menuHeld = true; Sound.boot(); if (m.start && (mode === 'play' || mode === 'pause')) return toggle(); if (mode === 'play') return;
@@ -143,14 +160,24 @@ function frame(now) {
   let inp = null; if (online()) inp = stepOnline(dt); else if (mode === 'play') inp = stepGame(dt); if (ending) dance(dt);
   const run = online() || mode === 'play' || mode === 'title' || (mode === 'online' && !held) || ending; if (run) view.sync((mode === 'play' || online()) && !ending ? acc / DT : 1, dt, { dance: ending ? 2 : mode === 'title' || mode === 'online' ? 1 : 0, fix: online() && !ending ? sess.fix : null });
   const W = innerWidth, H = innerHeight, vs = views();
-  if (mode !== 'left') vs.forEach(v => { const a = v.w / v.h, cam = view.cams[v.i].cam; if (vs.length === 1 && (!online() || ending)) { cam.aspect = a; cam.fov = a < 0.8 ? 58 : 42; if (ending) cam.fov = 50; else titleCam(dt, W, H); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); } else { const n = (inp && inp[v.i]) || {}; view.follow(v.i, mode === 'play' || online() ? dt : 0, { x: n.ox, y: n.oy, skip: n.skip }, a); cam.updateMatrixWorld(); } });
-  view.render(vs, W, H); if (vs.length === 2 || online()) hud(vs);
-  // drop detail on slower machines
-  if (mode === 'play' && real < 1) { frames++; slow += real; if (frames === 90 || slow > 3) { if (slow / frames > 0.0245 && step < STEPS.length - 1 && !Game.fixedQuality && !save.gfx) detail(step + 1); frames = slow = 0; } }
+  const game = vs.length === 2 || (online() && !ending);
+  if (mode !== 'left' && !game) { const v = vs[0], cam = view.cams[0].cam; view.joined = false; view.join = 0; cam.aspect = v.w / v.h; cam.near = 0.1; cam.fov = cam.aspect < 0.8 ? 58 : 42; if (ending) cam.fov = 50; else titleCam(dt, W, H); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); }
+  if (mode !== 'left' && game) { const still = !(mode === 'play' || online()); for (const v of vs) view.follow(v.i, still ? 0 : dt, (inp && inp[v.i] && inp[v.i].look) || {}, v.w / v.h); if (vs.length === 2) view.together(still ? 0 : dt, vs, W, H); else { view.joined = false; view.join = 0; } for (const v of vs) view.cams[v.i].cam.updateMatrixWorld(); }
+  Sound.rush(mode === 'play' && game ? Math.max(...vs.map(v => world.players[v.i].dead ? 0 : view.cams[v.i].rush || 0)) : 0);
+  view.render(shown(vs), W, H); if (game || online()) hud(vs); pace(real);
 }
 
-// How much to draw: [effects 0 to 2, share of the full resolution]. Automatic walks down this list until it runs smoothly.
-const STEPS = [[2, 1], [2, 0.78], [1, 1], [1, 0.78], [0, 1], [0, 0.72]], GFX = [['Automatic', 0], ['High', 0], ['Medium', 2], ['Low', 4]];
+// How much to draw: [effects 0 to 2, share of the full resolution]. Automatic keeps to the highest step that runs smoothly.
+const LITE = Stage.LITE, STEPS = LITE ? [[1, 1], [1, 0.84], [1, 0.7], [0, 0.95], [0, 0.75]] : [[2, 1], [2, 0.78], [1, 1], [1, 0.78], [0, 1], [0, 0.72]], GFX = [['Automatic', LITE ? 1 : 0], ['High', 0], ['Medium', LITE ? 1 : 2], ['Low', LITE ? 3 : 4]];
+let took = [], wait = 1, first = 0, good = 0, settled = false;
+function pace(real) {
+  if (mode !== 'play' || Game.fixedQuality || save.gfx || real > 0.5) return; if (wait > 0) { wait -= real; return; } took.push(real * 1000); if (took.length < 60) return;
+  took.sort((a, b) => a - b); const ms = took[30], bad = ms > 18.8 || took[48] > 27; took = [];
+  if (bad) {
+    good = 0; if (first === 0) first = ms; if (settled === 'capped') return;
+    if (step < STEPS.length - 1) { settled = true; detail(step + 1); wait = 0.6; } else if (ms > first * 0.92 && ms < 36) { settled = 'capped'; detail(GFX[0][1]); } // nothing helped: the device itself holds the picture rate down, as phones do to save power
+  } else if (++good >= 8 && step > 0 && !settled) { detail(step - 1); wait = 0.6; good = 0; } // room to spare: try one step up, and never go back to what was too slow
+}
 function detail(n) { const q = STEPS[n], was = view.quality; step = n; view.stage.scale = q[1]; if (q[0] !== was) view.setQuality(q[0]); }
 function gfx() { $('gfx').textContent = `Graphics: ${GFX[save.gfx || 0][0].toLowerCase()}`; }
 
@@ -184,8 +211,8 @@ $('next').onclick = () => { if (cur === Levels.length - 1) home(); else go(cur +
 [['snd', 'sound', 'Sound'], ['mus', 'music', 'Music']].forEach(([id, k, n]) => { $(id).onclick = () => { const v = !Sound.st[k]; Sound.set(k, v); $(id).setAttribute('aria-pressed', v); $(id).textContent = `${n} ${v ? 'on' : 'off'}`; }; });
 Input.onpause = toggle; Input.onlabels = () => { controls(); hintAt = ['', '']; }; Input.onblur = () => { if (mode === 'play' && !winT && !auto && !online()) show('pause'); };
 
-const Game = window.Game = { start, view, get world() { return world; }, get mode() { return mode; }, get ending() { return ending; }, get session() { return sess; }, get lobby() { return lobby; }, epochAt: 0, play: a => { auto = a; }, fixedQuality: false, draw: () => { const vs = views(); introT = 0; vs.forEach(v => view.cams[v.i].cam.updateMatrixWorld()); view.render(vs, innerWidth, innerHeight); if (vs.length === 2 || online()) hud(vs); }, quality: q => detail([4, 2, 0][q]) };
-view.setQuality(2); if (!GFX[save.gfx || 0]) save.gfx = 0; detail(save.gfx ? GFX[save.gfx][1] : matchMedia('(pointer: coarse)').matches ? 2 : 0); gfx();
+const Game = window.Game = { start, view, get world() { return world; }, get mode() { return mode; }, get ending() { return ending; }, get session() { return sess; }, get lobby() { return lobby; }, epochAt: 0, play: a => { auto = a; }, fixedQuality: false, draw: () => { const vs = views(); introT = 0; vs.forEach(v => view.cams[v.i].cam.updateMatrixWorld()); view.render(shown(vs), innerWidth, innerHeight); if (vs.length === 2 || online()) hud(vs); }, quality: q => detail((LITE ? [3, 1, 0] : [4, 2, 0])[q]) };
+view.setQuality(2); if (!GFX[save.gfx || 0]) save.gfx = 0; detail(GFX[save.gfx || 0][1]); gfx();
 const boot = d => { titleScene(); show('title'); const k = d && Levels[d.lvl] && Net.cleanKeep(d); if (k) start(d.lvl, k); requestAnimationFrame(frame); };
 const hot = window.claude && window.claude.hot; if (hot) hot.snapshot(() => !online() && (mode === 'play' || mode === 'pause') ? Object.assign({ lvl: cur }, note()) : {});
 if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data);
