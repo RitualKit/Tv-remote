@@ -63,26 +63,27 @@ class Session {
   }
 }
 // A checked copy of the "where were we" note that travels with a new start.
-const cleanKeep = k => { if (!k || !Array.isArray(k.cp) || k.cp.length !== 2 || !k.cp.every(v => int(v, 0, 60)) || !Array.isArray(k.got) || !Array.isArray(k.on)) return null; return { cp: k.cp.slice(), got: k.got.filter(v => int(v, 0, 60)).slice(0, 60), on: k.on.filter(v => typeof v === 'string' && v.length < 20).slice(0, 20) }; };
+const cleanKeep = k => { if (!k || !Array.isArray(k.cp) || k.cp.length !== 2 || !k.cp.every(v => int(v, 0, 60)) || !Array.isArray(k.got) || !Array.isArray(k.on)) return null; return { cp: k.cp.slice(), got: k.got.filter(v => int(v, 0, 60)).slice(0, 60), on: k.on.filter(v => typeof v === 'string' && v.length < 20).slice(0, 20), clock: k.clock >= 0 && k.clock < 1e6 ? +k.clock : 0 }; };
 
 /* Finding each other, on top of the page's live channel. Everything we say is one small object that is always current. */
 class Lobby {
   constructor(room, on) {
-    this.room = room; this.on = on; this.role = null; this.who = 0; this.mate = null; this.session = null; this.start = null; this.epoch = 0; this.cmd = [0, '', 0]; this.seenCmd = 0; this.pausing = false; this.last = 0; this.hosts = []; this.dead = false; this.lost = 0;
+    this.room = room; this.on = on; this.role = null; this.who = 0; this.mate = null; this.session = null; this.start = null; this.epoch = 0; this.cmd = [0, '', 0]; this.seenCmd = 0; this.pausing = false; this.last = 0; this.hosts = []; this.dead = false; this.lost = 0; this.em = [0, 0]; this.seenEm = null;
     this.off = room.onPeers(c => this.peers(c.peers), () => { this.dead = true; this.on.closed && this.on.closed(); });
   }
   get me() { const p = this.room.peers().find(p => p.sameTab); return p ? p.peer : null; }
   peers(list) {
     const others = list.filter(p => !p.sameTab && p.kind === 'viewer' && p.presence && p.presence.bb === 2), me = this.me;
     this.hosts = others.filter(p => p.presence.role === 'host' && !p.presence.mate).map(p => ({ peer: p.peer, who: p.presence.who === 1 ? 1 : 0, mine: p.isMe }));
-    if (this.role === 'host' && !this.mate) { const g = others.find(p => p.presence.role === 'guest' && p.presence.host === me); if (g) { this.mate = g.peer; this.seenCmd = 0; this.on.joined && this.on.joined(); this.say(); } }
+    if (this.role === 'host' && (!this.mate || this.lost)) { const g = others.find(p => p.peer !== this.mate && p.presence.role === 'guest' && p.presence.host === me); if (g) { this.mate = g.peer; this.lost = 0; this.seenEm = null; this.seenCmd = 0; this.on.joined && this.on.joined(); this.say(); } }
     const m = this.mate && others.find(p => p.peer === this.mate);
     if (this.role === 'guest' && this.want) { const h = others.find(p => p.peer === this.want); if (h && h.presence.mate === me && !this.mate) { this.mate = h.peer; this.who = h.presence.who === 1 ? 0 : 1; } else if (!h || (h.presence.mate && h.presence.mate !== me)) { if (!this.mate) { this.want = null; this.role = null; this.on.refused && this.on.refused(); this.say(); } } }
+    if (m && this.mate && m.presence.role !== (this.role === 'host' ? 'guest' : 'host')) return this.gone(); // said goodbye
     if (this.mate && !m) { if (!this.lost) this.lost = Date.now(); } else if (m) { this.lost = 0; this.hear(m.presence); }
     this.on.change && this.on.change();
   }
   hear(p) {
-    this.matePausing = !!p.pause;
+    this.matePausing = !!p.pause; if (Array.isArray(p.em) && int(p.em[0], 0, 1e9) && int(p.em[1], 0, 9)) { if (this.seenEm !== null && this.seenEm !== p.em[0] && p.em[0]) this.on.emote && this.on.emote(1 - this.who, p.em[1]); this.seenEm = p.em[0]; }
     if (this.role === 'guest' && p.start && int(p.start.e, 1, 1e9) && int(p.start.l, 0, 20) && p.start.e !== this.epoch) { this.epoch = p.start.e; const s = this.session = new Session(this.who); this.on.start(s, p.start.l, p.start.e, cleanKeep(p.start.k)); }
     if (this.role === 'host' && Array.isArray(p.cmd) && int(p.cmd[0], 1, 1e9) && p.cmd[0] !== this.seenCmd) { this.seenCmd = p.cmd[0]; this.on.command(String(p.cmd[1]), int(p.cmd[2], 0, 20) ? p.cmd[2] : 0); }
     if (this.session && this.session.world && p.net) this.session.receive(p.net);
@@ -91,9 +92,14 @@ class Lobby {
   join(peer) { this.role = 'guest'; this.want = peer; this.mate = null; this.epoch = 0; this.say(); this.peers(this.room.peers()); }
   launch(l, keep) { this.epoch++; this.start = { e: this.epoch, l, k: keep || null }; this.session = new Session(this.who); this.on.start(this.session, l, this.epoch, keep || null); this.say(); }
   ask(what, arg) { if (this.role === 'host') this.on.command(what, arg || 0); else { this.cmd = [this.cmd[0] + 1, what, arg || 0]; this.say(); } }
+  gone() { this.lost = 0; this.mate = null; if (this.role === 'guest') this.role = this.want = null; this.session = null; this.start = null; this.say(); this.on.left && this.on.left(); }
+  emote(k) { this.em = [this.em[0] + 1, k]; this.on.emote && this.on.emote(this.who, k); this.say(); }
   leave() { this.role = this.mate = this.want = this.session = this.start = null; this.lost = 0; this.say(); }
-  say() { this.last = Date.now(); const s = this.session; Promise.resolve(this.room.presence({ bb: 2, role: this.role, who: this.who, host: this.want || null, mate: this.mate, start: this.start, cmd: this.cmd, pause: this.pausing, net: s && s.world && this.mate ? s.message() : null })).catch(() => {}); }
-  tick() { if (!this.dead && this.role && Date.now() - this.last >= (this.session ? 30 : 700)) this.say(); }
+  say() { this.last = Date.now(); const s = this.session; Promise.resolve(this.room.presence({ bb: 2, role: this.role, who: this.who, host: this.want || null, mate: this.mate, start: this.start, cmd: this.cmd, pause: this.pausing, em: this.em, net: s && s.world && this.mate ? s.message() : null })).catch(() => {}); }
+  tick() {
+    if (this.lost && Date.now() - this.lost > (this.role === 'host' ? 5000 : 12000)) this.gone();
+    if (!this.dead && this.role && Date.now() - this.last >= (this.session ? 30 : 700)) this.say();
+  }
 }
 const api = { Session, Lobby, enc, dec, cleanKeep, DELAY };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Net = api;

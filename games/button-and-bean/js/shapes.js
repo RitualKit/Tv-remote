@@ -1,22 +1,17 @@
 /* Soft clay-like shapes. Everything that belongs together is merged into one vertex-coloured mesh. */
 (function (root) {
 'use strict';
-const T = THREE, tmp = new T.Object3D(), v = new T.Vector3(), nm = new T.Matrix3(), ca = new T.Color(), cb = new T.Color();
+const T = THREE, tmp = new T.Object3D(), v = new T.Vector3(), nm = new T.Matrix3(), ca = new T.Color(), cb = new T.Color(), tv = new T.Vector3();
 const cache = {}, memo = (k, f) => cache[k] || (cache[k] = f());
 
-// Lambert with a soft light rim, which reads as felt and marzipan.
-function soft(o) {
-  const m = new T.MeshLambertMaterial(o);
-  m.onBeforeCompile = s => {
-    s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>',
-      'float rim = pow(1.0 - saturate(dot(normalize(vViewPosition), normal)), 2.6); outgoingLight += diffuseColor.rgb * rim * 0.45;\n#include <opaque_fragment>');
-  };
-  m.customProgramCacheKey = () => 'soft';
-  return m;
-}
-const matMain = soft({ vertexColors: true });
+const { tag, tune, G } = Stage;
+// Every solid thing uses this: a physically based material whose surface is chosen piece by piece.
+const soft = (o, t) => tune(new T.MeshStandardMaterial(Object.assign({ roughness: 1, metalness: 1 }, o)), t);
+const matMain = soft({ vertexColors: true }, { sway: true }), matLeaf = soft({ vertexColors: true, side: T.DoubleSide }, { sway: true, flip: true, key: 'leaf' });
+const matHero = soft({ vertexColors: true }, { hero: true });
 const paint = {}; // plain colours, shared
 const color = (c, o) => { const k = c + JSON.stringify(o || ''); return paint[k] || (paint[k] = soft(Object.assign({ color: c }, o))); };
+const glowing = (c, k, o) => { const m = new T.MeshBasicMaterial(Object.assign({ color: c }, o)); m.color.multiplyScalar(k || 1); return m; };
 
 function rbox(w, h, d, r) {
   r = Math.min(r, w / 2, h / 2, d / 2);
@@ -58,19 +53,30 @@ function flat(kind) {
   });
 }
 
+// Turned on a lathe: cups, jars, bottles, bells. pts: [radius, height] from the bottom up, smoothed.
+const turn = (key, pts, n) => memo('l' + key, () => { const c = new T.CatmullRomCurve3(pts.map(p => new T.Vector3(p[0], p[1], 0)), false, 'catmullrom', 0.35); return new T.LatheGeometry(c.getPoints(pts.length * 5).map(p => new T.Vector2(Math.max(0.001, p.x), p.y)), n || 36); });
+const tube = (key, pts, r, n) => memo('p' + key, () => new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(p => new T.Vector3(...p))), n || 20, r, 8));
+// A leaf with a fold down the middle, one unit long, lying along +z.
+const leaf = () => memo('leaf', () => { const g = new T.BufferGeometry(), p = [], ix = []; for (let i = 0; i <= 4; i++) { const u = i / 4, w = Math.sin(Math.pow(u, 0.75) * Math.PI) * 0.36, y = Math.sin(u * 2.4) * 0.16; p.push(-w, y + w * 0.3, u, 0, y, u, w, y + w * 0.3, u); if (i) { const a = i * 3; ix.push(a - 3, a, a - 2, a - 2, a, a + 1, a - 2, a + 1, a - 1, a - 1, a + 1, a + 2); } } g.setAttribute('position', new T.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.computeVertexNormals(); return g; });
+// One tuft of grass, blades one unit high.
+const blades = () => memo('blades', () => { const g = new T.BufferGeometry(), p = [], n = [], ix = []; for (let b = 0; b < 6; b++) { const a = b * 1.13, r = 0.03 + (b % 3) * 0.055, x = Math.cos(a * 2.1) * r, z = Math.sin(a * 2.1) * r, h = 0.62 + ((b * 37) % 10) / 26, c = Math.cos(a), s = Math.sin(a), w = 0.022, k = 0.05 + (b % 4) * 0.05, o = p.length / 3; [[-w, 0, 0], [w, 0, 0], [-w * 0.75, h * 0.55, k * 0.35], [w * 0.75, h * 0.55, k * 0.35], [0, h, k]].forEach(([i, y, j]) => { p.push(x + i * c - j * s, y, z + i * s + j * c); n.push(-s, 0.3, c); }); ix.push(o, o + 1, o + 2, o + 1, o + 3, o + 2, o + 2, o + 3, o + 4); } g.setAttribute('position', new T.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(n, 3)); const t = tag('leaf', { rough: 0.62 }), q = []; for (let i = 0; i < p.length / 3; i++) q.push(...t); g.setAttribute('mt', new T.Float32BufferAttribute(q, 4)); g.setIndex(ix); return g; });
+
 class Batch {
-  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; }
-  // o: rx ry rz, s or sx sy sz, to: colour at the bottom for a gradient
+  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; this.t = []; this.kind = 'clay'; }
+  get f() { return this._f || (this._f = new Batch()); } // thin two-sided pieces: leaves and petals
+  // What the following pieces are made of.
+  of(kind) { this.kind = kind; return this; }
+  // o: rx ry rz, s or sx sy sz, to: colour at the bottom for a gradient, m: surface, axis: grain, rough, glow, tex, from: [x, y, z] shades it as part of a round clump
   add(g, col, x, y, z, o) {
     o = o || {}; const s = o.s === undefined ? 1 : o.s;
     tmp.position.set(x || 0, y || 0, z || 0); tmp.rotation.set(o.rx || 0, o.ry || 0, o.rz || 0, o.order || 'YXZ'); tmp.scale.set(o.sx === undefined ? s : o.sx, o.sy === undefined ? s : o.sy, o.sz === undefined ? s : o.sz); tmp.updateMatrix();
     nm.getNormalMatrix(tmp.matrix); ca.set(col); if (o.to !== undefined) { cb.set(o.to); if (!g.boundingBox) g.computeBoundingBox(); }
     const P = g.attributes.position, N = g.attributes.normal, base = this.p.length / 3;
-    const y0 = o.to !== undefined ? g.boundingBox.min.y : 0, yh = o.to !== undefined ? g.boundingBox.max.y - y0 : 1;
+    const tg = tag(o.m || this.kind, o); const y0 = o.to !== undefined ? g.boundingBox.min.y : 0, yh = o.to !== undefined ? g.boundingBox.max.y - y0 : 1;
     for (let k = 0; k < P.count; k++) {
       v.fromBufferAttribute(P, k); const t = o.to !== undefined ? 1 - (v.y - y0) / yh : 0;
       v.applyMatrix4(tmp.matrix); this.p.push(v.x, v.y, v.z);
-      v.fromBufferAttribute(N, k).applyMatrix3(nm).normalize(); this.n.push(v.x, v.y, v.z);
+      v.fromBufferAttribute(N, k).applyMatrix3(nm).normalize(); if (o.from) { const q = this.p.length - 3; v.multiplyScalar(0.25).add(tv.set(this.p[q] - o.from[0], this.p[q + 1] - o.from[1], this.p[q + 2] - o.from[2]).normalize()).normalize(); } this.n.push(v.x, v.y, v.z); this.t.push(tg[0], tg[1], tg[2], tg[3]);
       this.c.push(ca.r + (cb.r - ca.r) * t, ca.g + (cb.g - ca.g) * t, ca.b + (cb.b - ca.b) * t);
     }
     if (g.index) for (let k = 0; k < g.index.count; k++) this.i.push(base + g.index.getX(k)); else for (let k = 0; k < P.count; k++) this.i.push(base + k);
@@ -78,10 +84,10 @@ class Batch {
   }
   mesh(mat, shadow) {
     const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(this.n, 3)); g.setAttribute('color', new T.Float32BufferAttribute(this.c, 3)); g.setIndex(this.i);
-    const m = new T.Mesh(g, mat || matMain); m.castShadow = shadow !== false; m.receiveShadow = true; m.userData.own = true; return m;
+    g.setAttribute('position', new T.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(this.n, 3)); g.setAttribute('color', new T.Float32BufferAttribute(this.c, 3)); g.setAttribute('mt', new T.Float32BufferAttribute(this.t, 4)); g.setIndex(this.i);
+    const m = new T.Mesh(g, mat || matMain); m.castShadow = shadow !== false; m.receiveShadow = true; m.userData.own = true; if (this._f) m.add(this._f.mesh(matLeaf, shadow)); return m;
   }
 }
 let seed = 1; const rng = s => { seed = s; }, rand = (a, b) => { seed = (seed * 16807) % 2147483647; const r = seed / 2147483647; return a === undefined ? r : a + (b - a) * r; }, pick = a => a[Math.floor(rand() * a.length)];
-root.Shapes = { soft, color, matMain, rbox, drum, ball, dome, cone, cylg, ring, cap, flat, Batch, rng, rand, pick };
+root.Shapes = { soft, color, matMain, rbox, drum, ball, dome, cone, cylg, ring, cap, flat, Batch, rng, rand, pick, turn, tube, leaf, blades, matLeaf, matHero, glowing, G, tune };
 })(window);
