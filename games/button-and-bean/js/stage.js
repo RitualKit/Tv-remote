@@ -36,10 +36,12 @@ const SHADOW = `
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
 float dep(sampler2D m, vec2 u){ return unpackRGBAToDepth(texture2D(m, u)); }
 #ifdef LITE
+// Four looks at the corners of a small square, blended by where in it we are: a soft edge without any speckle.
+float soft(sampler2D m, vec3 c, vec2 cell){ vec2 g = c.xy / cell - 0.5, i = floor(g), f = smoothstep(0.0, 1.0, g - i); vec4 k = vec4(step(c.z, dep(m, (i + vec2(0.5, 0.5)) * cell)), step(c.z, dep(m, (i + vec2(1.5, 0.5)) * cell)), step(c.z, dep(m, (i + vec2(0.5, 1.5)) * cell)), step(c.z, dep(m, (i + vec2(1.5, 1.5)) * cell))); return mix(mix(k.x, k.y, f.x), mix(k.z, k.w, f.x), f.y); }
 float sunShadow(float nl){ // the near map only holds what moves, the far one all that stands still
-  vec3 a = vDirectionalShadowCoord[0].xyz, b = vDirectionalShadowCoord[1].xyz; float ang = ign(gl_FragCoord.xy) * 6.2832, s = 1.0, f = 1.0;
-  if (b.x > 0.0 && b.x < 1.0 && b.y > 0.0 && b.y < 1.0 && b.z < 1.0) { b.z += directionalLightShadows[1].shadowBias; f = 0.0; for (int i = 0; i < TAPS; i++) f += step(b.z, dep(directionalShadowMap[1], b.xy + vogel(i, float(TAPS), ang) * vec2(0.0024, 0.0012))); f /= float(TAPS); }
-  if (max(abs(a.x - 0.5), abs(a.y - 0.5)) < 0.49) { a.z += directionalLightShadows[0].shadowBias * (1.0 + 2.5 * (1.0 - nl)); s = 0.0; for (int i = 0; i < TAPS; i++) s += step(a.z, dep(directionalShadowMap[0], a.xy + vogel(i, float(TAPS), ang) * 0.0026)); s /= float(TAPS); }
+  vec3 a = vDirectionalShadowCoord[0].xyz, b = vDirectionalShadowCoord[1].xyz; float s = 1.0, f = 1.0;
+  if (b.x > 0.0 && b.x < 1.0 && b.y > 0.0 && b.y < 1.0 && b.z < 1.0) { b.z += directionalLightShadows[1].shadowBias; f = soft(directionalShadowMap[1], b, vec2(0.0016, 0.0008)); }
+  if (max(abs(a.x - 0.5), abs(a.y - 0.5)) < 0.49) { a.z += directionalLightShadows[0].shadowBias * (1.0 + 2.5 * (1.0 - nl)); s = soft(directionalShadowMap[0], a, vec2(0.0021)); }
   return min(s, f);
 }
 #else
@@ -82,7 +84,7 @@ function tune(m, o) {
         ${o.sway ? 'if (mod(mt.x, 32.0) > 17.5 && mod(mt.x, 32.0) < 18.5) transformed += vec3(sin(uT * 1.3 + position.z * 0.6 + position.y * 0.5), 0.5 * sin(uT * 1.9 + position.x * 0.8), cos(uT * 1.1 + position.x * 0.5)) * 0.05;' : ''}`)
       .replace('#include <project_vertex>', o.grass ? `vec4 gp = instanceMatrix * vec4(transformed, 1.0); gp.xz += lean * vK * vK * 0.32; gp.y -= dot(lean, lean) * vK * vK * 0.1; vec4 mvPosition = viewMatrix * modelMatrix * gp; gl_Position = projectionMatrix * mvPosition;` : '#include <project_vertex>')
       .replace('#include <fog_vertex>', `#include <fog_vertex>\n vec4 wp0 = vec4(transformed, 1.0);\n #ifdef USE_INSTANCING\n wp0 = instanceMatrix * wp0;\n #endif\n vWp = (modelMatrix * wp0).xyz;`);
-    s.fragmentShader = `${LITE ? `#define LITE\n#define TAPS ${o.grass ? 2 : 4}\n` : ''}precision highp sampler2DArray; flat varying vec4 vKa; flat varying float vKb; uniform sampler2DArray uDet; uniform mat3 normalMatrix; varying vec4 vMt; varying vec3 vPo; varying vec3 vNo; varying vec3 vWp; varying float vK;\n` + s.fragmentShader
+    s.fragmentShader = `${LITE ? '#define LITE\n' : ''}precision highp sampler2DArray; flat varying vec4 vKa; flat varying float vKb; uniform sampler2DArray uDet; uniform mat3 normalMatrix; varying vec4 vMt; varying vec3 vPo; varying vec3 vNo; varying vec3 vWp; varying float vK;\n` + s.fragmentShader
       .replace('void main() {', COMMON + SHADOW + '\n' + (o.pars || '') + '\nvoid main() {')
       .replace('#include <color_fragment>', `#include <color_fragment>
         int kd = int(mod(vMt.x + 0.5, 32.0)), ax = int(vMt.x / 32.0 + 0.01); vec4 ka = vKa; float glow = max(-vMt.z, 0.0);
@@ -184,16 +186,22 @@ void main(){ float z = zz(vUv), c = coc(z); vec3 s = min(texture2D(tC, vUv).rgb,
   gl_FragColor = vec4(s / w, c); }`;
 const DOWN = P + `uniform sampler2D tA; uniform vec2 px; uniform float cut; void main(){ vec3 s = vec3(0.0); float w = 0.0; for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { vec3 c = texture2D(tA, vUv + vec2(x, y) * px * 1.1).rgb; float k = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0); if (cut > 0.0) { float m = max(c.r, max(c.g, c.b)); c *= smoothstep(cut * 0.8, cut * 2.2, m); k /= 1.0 + m * 0.3; } s += c * k; w += k; } gl_FragColor = vec4(s / w, 1.0); }`;
 const UP = P + `uniform sampler2D tA, tB; uniform vec2 px; uniform float mixer; void main(){ vec3 s = vec3(0.0); for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) s += texture2D(tA, vUv + vec2(x, y) * px).rgb * (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0); gl_FragColor = vec4(texture2D(tB, vUv).rgb + s / 16.0 * mixer, 1.0); }`;
-const FINAL = P + `uniform sampler2D tC, tA, tD, tB; uniform vec2 px; uniform vec4 on; uniform float expo, bloom, uT, vig, sat, con; uniform vec3 shaft, lift, gain, aoC;
+const FINAL = P + `uniform sampler2D tC, tA, tD, tB; uniform vec2 px; uniform vec4 on; uniform float expo, bloom, uT, vig, sat, con, sharp; uniform vec3 shaft, lift, gain, aoC;
+// The world is drawn a little smaller than the screen. This enlarges it with crisp edges (Catmull-Rom in five reads) and sharpens it a touch.
+vec3 squash(vec2 u){ vec3 c = max(texture2D(tC, u).rgb, 0.0); return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 crisp(vec2 uv){
+  vec2 p = uv / px, q = floor(p - 0.5) + 0.5, f = p - q, w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w = w1 + w2, a = (q - 1.0) * px, b = (q + w2 / w) * px, d = (q + 2.0) * px;
+  vec3 m = squash(b), n = squash(vec2(b.x, a.y)), l = squash(vec2(a.x, b.y)), r = squash(vec2(d.x, b.y)), o = squash(vec2(b.x, d.y)); float km = w.x * w.y, kn = w.x * w0.y, kl = w0.x * w.y, kr = w3.x * w.y, ko = w.x * w3.y;
+  vec3 c = (m * km + n * kn + l * kl + r * kr + o * ko) / (km + kn + kl + kr + ko); c += (m - (n + l + r + o) * 0.25) * sharp; vec3 lo = min(m, min(min(n, o), min(l, r))), hi = max(m, max(max(n, o), max(l, r))); c = clamp(c, lo, hi); return c / max(1.0 - max(c.r, max(c.g, c.b)), 0.004); }
 vec3 neutral(vec3 c){ float x = min(c.r, min(c.g, c.b)), o = x < 0.08 ? x - 6.25 * x * x : 0.04; c -= o; float p = max(c.r, max(c.g, c.b)); if (p < 0.72) return c; float d = 0.28, q = 1.0 - d * d / (p + d - 0.72); c *= q / p; return mix(c, vec3(q), 1.0 - 1.0 / (0.16 * (p - q) + 1.0)); }
 void main(){
-  vec4 a = on.x > 0.0 ? texture2D(tA, vUv) : vec4(1.0, 0.0, 1.0, 1.0); vec3 c = texture2D(tC, vUv).rgb; vec4 d = on.y > 0.0 ? texture2D(tD, vUv) : vec4(0.0);
+  vec4 a = on.x > 0.0 ? texture2D(tA, vUv) : vec4(1.0, 0.0, 1.0, 1.0); vec3 c = sharp > 0.0 ? crisp(vUv) : texture2D(tC, vUv).rgb; vec4 d = on.y > 0.0 ? texture2D(tD, vUv) : vec4(0.0);
   c = mix(c, d.rgb, smoothstep(0.06, 0.4, d.a)); c = max(c, 0.0);
   float ao = pow(a.r, 1.35); float lum = dot(c, vec3(0.3, 0.6, 0.1)); ao = mix(ao, 1.0, smoothstep(1.5, 4.0, lum)); c *= mix(aoC, vec3(1.0), ao); c += shaft * a.g; if (on.z > 0.0) c += texture2D(tB, vUv).rgb * bloom;
   c *= expo; vec2 q = vUv - 0.5; c *= 1.0 - vig * smoothstep(0.15, 0.95, dot(q, q) * 2.2);
   c = neutral(c); float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = mix(vec3(l), c, sat); c = c * mix(lift, gain, smoothstep(0.0, 0.75, l)); c = clamp(c, 0.0, 1.0); c = mix(c, c * c * (3.0 - 2.0 * c), con);
   c = mix(c * 12.92, 1.055 * pow(max(c, 0.0031308), vec3(0.41666)) - 0.055, step(0.0031308, c));
-  c += (fract(sin(dot(gl_FragCoord.xy + fract(uT) * 91.7, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.018 * on.w; gl_FragColor = vec4(c, 1.0); }`;
+  c += (fract(sin(dot(gl_FragCoord.xy + fract(uT) * 91.7, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * on.w; gl_FragColor = vec4(c, 1.0); }`;
 
 class Stage {
   constructor(canvas) {
@@ -202,10 +210,10 @@ class Stage {
     const quad = this.quad = (m, rt, vp) => { this.tri.material = m; r.setRenderTarget(rt || null); if (vp) { r.setViewport(...vp); r.setScissor(...vp); r.setScissorTest(true); } const was = r.shadowMap.enabled; r.shadowMap.enabled = false; r.render(this.sc, this.cam); r.shadowMap.enabled = was; if (vp) r.setScissorTest(false); };
     G.uDet.value = details(r, quad); const u = o => { const x = {}; for (const k in o) x[k] = { value: o[k] }; return x; }, mk = (fragmentShader, o) => new T.ShaderMaterial({ uniforms: u(o), vertexShader: VS, fragmentShader, depthTest: false, depthWrite: false, toneMapped: false }); const v2 = () => new T.Vector2();
     this.m = { half: mk(HALF, { tDepth: null, tSh: null, iproj: new T.Matrix4(), iview: new T.Matrix4(), shM: new T.Matrix4(), px: v2(), uSun: G.uSun.value, near: 0.1, far: 400, R: 0.75, shafts: 0, uTaps: 10, uMarch: 10 }), blur: mk(BLUR4, { tA: null, px: v2() }), dof: mk(DOF, { tC: null, tDepth: null, px: v2(), near: 0.1, far: 400, uTaps: 20, foc: new T.Vector4(16, 60, 3, 1) }), down: mk(DOWN, { tA: null, px: v2(), cut: 0 }), up: mk(UP, { tA: null, tB: null, px: v2(), mixer: 1 }),
-      final: mk(FINAL, { tC: null, tA: null, tD: null, tB: null, px: v2(), on: new T.Vector4(1, 1, 1, 1), expo: 1, bloom: 0.12, uT: 0, vig: 0.35, sat: 1.08, con: 0.25, shaft: new T.Color(0, 0, 0), lift: V3(1, 1, 1), gain: V3(1, 1, 1), aoC: V3(0.1, 0.08, 0.12) }) };
+      final: mk(FINAL, { tC: null, tA: null, tD: null, tB: null, px: v2(), on: new T.Vector4(1, 1, 1, 1), expo: 1, sharp: 0, bloom: 0.12, uT: 0, vig: 0.35, sat: 1.08, con: 0.25, shaft: new T.Color(0, 0, 0), lift: V3(1, 1, 1), gain: V3(1, 1, 1), aoC: V3(0.1, 0.08, 0.12) }) };
     this.mirT = { value: null }; this.mirU = { value: new T.Vector4(1, 1, 0, 0) }; this.mcam = new T.PerspectiveCamera(); this.pm = new T.PMREMGenerator(r); this.scale = 1; this.setQuality(2); this.look = {};
   }
-  setQuality(q) { this.q = q; this.o = [{ msaa: 0, ao: 0, dof: 0, march: 0, levels: 3, taps: 5, px: 0.85e6, dpr: 1 }, { msaa: 2, ao: 7, dof: 0, march: 7, levels: 4, taps: 9, px: 1.5e6, dpr: 1.25 }, { msaa: 4, ao: 12, dof: 22, march: 12, levels: 5, taps: 16, px: 2.6e6, dpr: 2, mirror: 0.5 }][q]; if (LITE) this.o = Object.assign({}, this.o, q === 1 ? { ao: 5, march: 5, px: 1.1e6, dpr: 1.5 } : q === 2 ? { ao: 7, march: 7, msaa: 2, dof: 14, mirror: 0.33, px: 1.5e6 } : {}); G.uTaps.value = this.o.taps; this.m.half.uniforms.uTaps.value = this.o.ao; this.m.half.uniforms.uMarch.value = this.o.march; this.m.dof.uniforms.uTaps.value = Math.max(1, this.o.dof); this.free(); }
+  setQuality(q) { this.q = q; this.o = [{ msaa: 0, ao: 0, dof: 0, march: 0, levels: 3, taps: 5, px: 0.85e6, dpr: 1 }, { msaa: 2, ao: 7, dof: 0, march: 7, levels: 4, taps: 9, px: 1.5e6, dpr: 1.25 }, { msaa: 4, ao: 12, dof: 22, march: 12, levels: 5, taps: 16, px: 2.6e6, dpr: 2, mirror: 0.5 }][q]; if (LITE) this.o = Object.assign({}, this.o, q === 1 ? { ao: 5, march: 5, msaa: 4, px: 1.5e6, dpr: 2 } : q === 2 ? { ao: 7, march: 7, dof: 14, mirror: 0.33, px: 1.7e6 } : { msaa: 4, px: 1.2e6, dpr: 1.75 }); G.uTaps.value = this.o.taps; this.m.half.uniforms.uTaps.value = this.o.ao; this.m.half.uniforms.uMarch.value = this.o.march; this.m.dof.uniforms.uTaps.value = Math.max(1, this.o.dof); this.free(); }
   free() { for (const t of Object.values(this.sets || {})) for (const k in t) [t[k]].flat().forEach(x => { if (x.depthTexture) x.depthTexture.dispose(); x.dispose(); }); this.sets = {}; this.t = null; }
   targets(w, h) {
     const key = w + 'x' + h; if ((this.t = this.sets[key])) return; if (Object.keys(this.sets).length > 5) this.free(); const o = this.o, hf = (a, b, x) => new T.WebGLRenderTarget(Math.max(2, Math.round(a)), Math.max(2, Math.round(b)), Object.assign({ type: T.HalfFloatType, depthBuffer: false }, x));
@@ -214,7 +222,10 @@ class Stage {
   }
   // Image based light: the world's own sky, blurred for every roughness.
   environment(scene) { if (this.env) this.env.dispose(); const on = this.r.shadowMap.enabled; this.r.shadowMap.enabled = false; this.env = this.pm.fromScene(scene, 0.02, 0.1, 500); this.r.shadowMap.enabled = on; return this.env.texture; }
-  size(W, H, views) { let d = Math.min(window.devicePixelRatio || 1, this.o.dpr) * this.scale; const n = W * H * d * d; if (n > this.o.px * this.scale ** 2) d *= Math.sqrt(this.o.px * this.scale ** 2 / n); const w = Math.round(W * d), h = Math.round(H * d), c = this.r.domElement; if (c.width !== w || c.height !== h) this.r.setSize(w, h, false); this.d = d; void views; }
+  size(W, H) { // d: pixels per point the world is drawn with. D: the same for the finished picture, which is the screen's own as far as it goes
+    const own = window.devicePixelRatio || 1; let d = Math.min(own, this.o.dpr) * this.scale; const n = W * H * d * d, most = this.o.px * this.scale ** 2; if (n > most) d *= Math.sqrt(most / n); this.d = d; this.D = Math.max(d, Math.min(own, Math.sqrt(4.2e6 / (W * H))));
+    const w = Math.round(W * this.D), h = Math.round(H * this.D), c = this.r.domElement; if (c.width !== w || c.height !== h) this.r.setSize(w, h, false);
+  }
   // What the water sees: the scene from below the surface, drawn smaller and without the liquid itself.
   mirror(scene, cam, v, water, hide) {
     const r = this.r, w = Math.max(8, Math.round(v.w * this.d)), h = Math.max(8, Math.round(v.h * this.d)), U = this.mirU.value; U.set(w, h, 0, 0); if (!this.o.mirror) return; const k = this.o.mirror, mw = Math.round(w * k), mh = Math.round(h * k), y = water.position.y;
@@ -233,8 +244,8 @@ class Stage {
     let src = t.main; if (o.dof) { u = m.dof.uniforms; u.tC.value = t.main.texture; u.tDepth.value = t.main.depthTexture; px(u, t.dof); u.near.value = cam.near; u.far.value = cam.far; u.foc.value.copy(L.focus || new T.Vector4(24, 70, 3, 1)); this.quad(m.dof, t.dof); src = t.dof; }
     u = m.down.uniforms; for (let i = 0; i < t.b.length; i++) { const s = i ? t.b[i - 1] : src; u.tA.value = s.texture; px(u, s); u.cut.value = i ? 0 : (L.cut || 1); this.quad(m.down, t.b[i]); }
     u = m.up.uniforms; for (let i = t.c.length - 1; i >= 0; i--) { const s = i === t.c.length - 1 ? t.b[i + 1] : t.c[i + 1]; u.tA.value = s.texture; u.tB.value = t.b[i].texture; px(u, s); u.mixer.value = 1; this.quad(m.up, t.c[i]); }
-    u = m.final.uniforms; u.tC.value = t.main.texture; u.tA.value = t.half2.texture; u.tD.value = t.dof.texture; u.tB.value = t.c[0].texture; u.on.value.set(o.ao ? 1 : 0, o.dof ? 1 : 0, 1, 1); u.uT.value = G.uT.value; u.expo.value = (L.expo || 1) * W; u.bloom.value = L.bloom === undefined ? 0.1 : L.bloom; u.vig.value = L.vig === undefined ? 0.35 : L.vig; u.sat.value = L.sat || 1.06; u.con.value = L.con === undefined ? 0.25 : L.con; if (L.shaft) u.shaft.value.copy(L.shaft); if (L.lift) u.lift.value.copy(L.lift); if (L.gain) u.gain.value.copy(L.gain); if (L.aoC) u.aoC.value.copy(L.aoC);
-    this.quad(m.final, null, [Math.round(v.x * d), Math.round((H - v.y - v.h) * d), w, h]);
+    u = m.final.uniforms; u.tC.value = t.main.texture; u.tA.value = t.half2.texture; u.tD.value = t.dof.texture; u.tB.value = t.c[0].texture; u.on.value.set(o.ao ? 1 : 0, o.dof ? 1 : 0, 1, LITE ? 0.009 : 0.018); u.uT.value = G.uT.value; u.expo.value = (L.expo || 1) * W; u.bloom.value = L.bloom === undefined ? 0.1 : L.bloom; u.vig.value = L.vig === undefined ? 0.35 : L.vig; u.sat.value = L.sat || 1.06; u.con.value = L.con === undefined ? 0.25 : L.con; if (L.shaft) u.shaft.value.copy(L.shaft); if (L.lift) u.lift.value.copy(L.lift); if (L.gain) u.gain.value.copy(L.gain); if (L.aoC) u.aoC.value.copy(L.aoC);
+    px(u, t.main); const D = this.D; u.sharp.value = D > d * 1.03 ? 0.45 : 0; this.quad(m.final, null, [Math.round(v.x * D), Math.round((H - v.y - v.h) * D), Math.round(v.w * D), Math.round(v.h * D)]);
   }
 }
 root.Stage = Object.assign(Stage, { LITE, G, KIND, KINDS, tag, tune, COMMON });

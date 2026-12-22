@@ -186,17 +186,18 @@ function frame(now) {
 }
 
 // How much to draw: [effects 0 to 2, share of the full resolution]. Automatic keeps to the highest step that runs smoothly.
-const LITE = Stage.LITE, STEPS = LITE ? [[1, 1], [1, 0.84], [1, 0.7], [0, 0.95], [0, 0.75]] : [[2, 1], [2, 0.78], [1, 1], [1, 0.78], [0, 1], [0, 0.72]], GFX = [['Automatic', LITE ? 1 : 0], ['High', 0], ['Medium', LITE ? 1 : 2], ['Low', LITE ? 3 : 4]];
-let took = [], wait = 1, first = 0, good = 0, settled = false;
+const LITE = Stage.LITE, STEPS = LITE ? [[1, 1], [1, 0.86], [1, 0.74], [0, 0.82], [0, 0.7], [0, 0.55]] : [[2, 1], [2, 0.78], [1, 1], [1, 0.78], [0, 1], [0, 0.72], [0, 0.55]], GFX = [['Automatic', LITE ? 1 : 0], ['High', 0], ['Medium', LITE ? 1 : 2], ['Low', LITE ? 3 : 4]];
+let took = [], wait = 3, first = 0, good = 0, bads = 0, need = 8, capped = false;
 function pace(real) {
-  if (mode !== 'play' || Game.fixedQuality || save.gfx || real > 0.5) return; if (wait > 0) { wait -= real; return; } took.push(real * 1000); if (took.length < 60) return;
-  took.sort((a, b) => a - b); const ms = took[30], bad = ms > 18.8 || took[48] > 27; took = [];
-  if (bad) {
-    good = 0; if (first === 0) first = ms; if (settled === 'capped') return;
-    if (step < STEPS.length - 1) { settled = true; detail(step + 1); wait = 0.6; } else if (ms > first * 0.92 && ms < 36) { settled = 'capped'; detail(GFX[0][1]); } // nothing helped: the device itself holds the picture rate down, as phones do to save power
-  } else if (++good >= 8 && step > 0 && !settled) { detail(step - 1); wait = 0.6; good = 0; } // room to spare: try one step up, and never go back to what was too slow
+  if (mode !== 'play' || Game.fixedQuality || save.gfx) return; if (introT > 3 || real > 0.5) { wait = 1; took = []; return; } if (wait > 0) { wait -= real; return; } took.push(real * 1000); if (took.length < 60) return;
+  took.sort((a, b) => a - b); const ms = took[30], bad = ms > 19.5 || took[45] > 30; took = [];
+  if (!bad) { bads = 0; if (++good >= need && step > 0 && !capped) { detail(step - 1); wait = 1; good = 0; first = 0; } return; } // room to spare: try one step up
+  good = 0; if (capped || ++bads < 2) return; bads = 0; if (!first) first = ms; need = Math.min(120, need * 2); // one hiccup is not slowness; and the longer, the rarer we try going up
+  if (step < STEPS.length - (ms > 36 ? 1 : 2)) { detail(step + 1); wait = 1; } // the last step is blurry: only for devices that are really stuck
+  else if (ms > first * 0.92 && ms < 36) { capped = true; detail(GFX[0][1]); } // nothing helped: the device itself holds the picture rate down, as phones do to save power
 }
 function detail(n) { const q = STEPS[n], was = view.quality; step = n; view.stage.scale = q[1]; if (q[0] !== was) view.setQuality(q[0]); }
+function graphics(n) { save.gfx = n; detail(GFX[n][1]); took = []; wait = 1; first = good = bads = 0; need = 8; capped = false; gfx(); }
 function gfx() { $('gfx').textContent = `Graphics: ${GFX[save.gfx || 0][0].toLowerCase()}`; }
 
 /* ---------- touch ---------- */
@@ -224,12 +225,12 @@ $('menu').onclick = toggle; $('resume').onclick = toggle; $('regroup').onclick =
 const home = () => { endOnline(); ending = 0; back = 'title'; titleScene(); show('title'); }; $('quit').onclick = $('home').onclick = $('lhome').onclick = home;
 document.querySelectorAll('[data-be]').forEach(b => { b.onclick = () => { if (link) { save.code = link.open(save.code); store(); } lobby.host(+b.dataset.be); drawLobby(); }; }); $('ocancel').onclick = () => { endOnline(); drawLobby(); }; $('oshare').onclick = shareCode; $('ojoin').onsubmit = e => { e.preventDefault(); dial($('ocodein').value); }; $('oback').onclick = home;
 $('lhere').onclick = () => { const h = held; start(h.l, h.k); }; $('lfind').onclick = () => { titleScene(); held = null; openOnline(); };
-$('gfx').onclick = () => { save.gfx = ((save.gfx || 0) + 1) % GFX.length; store(); detail(GFX[save.gfx][1]); gfx(); };
+$('gfx').onclick = () => { graphics(((save.gfx || 0) + 1) % GFX.length); store(); };
 $('next').onclick = () => { if (cur === Levels.length - 1) home(); else go(cur + 1); }; $('again').onclick = () => go(cur);
 [['snd', 'sound', 'Sound'], ['mus', 'music', 'Music']].forEach(([id, k, n]) => { $(id).onclick = () => { const v = !Sound.st[k]; Sound.set(k, v); $(id).setAttribute('aria-pressed', v); $(id).textContent = `${n} ${v ? 'on' : 'off'}`; }; });
 Input.onpause = toggle; Input.onlabels = () => { controls(); hintAt = ['', '']; }; Input.onblur = () => { if (mode === 'play' && !winT && !auto && !online()) show('pause'); };
 
-const Game = window.Game = { start, view, get world() { return world; }, get mode() { return mode; }, get ending() { return ending; }, get session() { return sess; }, get lobby() { return lobby; }, get link() { return link; }, epochAt: 0, play: a => { auto = a; }, fixedQuality: false, draw: () => { const vs = views(); introT = 0; vs.forEach(v => view.cams[v.i].cam.updateMatrixWorld()); view.render(shown(vs), innerWidth, innerHeight); if (vs.length === 2 || online()) hud(vs); }, quality: q => detail((LITE ? [3, 1, 0] : [4, 2, 0])[q]) };
+const Game = window.Game = { start, view, get world() { return world; }, get mode() { return mode; }, get ending() { return ending; }, get session() { return sess; }, get lobby() { return lobby; }, get link() { return link; }, epochAt: 0, play: a => { auto = a; }, fixedQuality: false, draw: () => { const vs = views(); introT = 0; vs.forEach(v => view.cams[v.i].cam.updateMatrixWorld()); view.render(shown(vs), innerWidth, innerHeight); if (vs.length === 2 || online()) hud(vs); }, step: n => detail(n), get at() { return step; }, pace, graphics, quality: q => detail((LITE ? [3, 1, 0] : [4, 2, 0])[q]) };
 view.setQuality(2); if (!GFX[save.gfx || 0]) save.gfx = 0; detail(GFX[save.gfx || 0][1]); gfx();
 const boot = d => { titleScene(); show('title'); const k = d && Levels[d.lvl] && Net.cleanKeep(d); if (k) start(d.lvl, k); invited(); requestAnimationFrame(frame); };
 const hot = window.claude && window.claude.hot; if (hot) hot.snapshot(() => !online() && (mode === 'play' || mode === 'pause') ? Object.assign({ lvl: cur }, note()) : {});

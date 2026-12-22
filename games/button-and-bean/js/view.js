@@ -319,7 +319,7 @@ class View {
     this.lamps.forEach((p, i) => { const e = l[i]; if (!e) { p.intensity = 0; return; } const [d, q] = e; p.position.set(q.x, q.y, q.z); p.color.copy(q.c); p.distance = q.d; p.intensity = q.i * (q.k ? q.k() : 1) * clamp((edge - d) / 2.5, 0, 1) * (0.94 + 0.06 * Math.sin(this.time * 7 + q.x)); });
   }
   render(views, W, H) { // views: [{i, x, y, w, h}] in CSS pixels from the top left
-    this.stage.size(W, H, views);
+    this.stage.size(W, H);
     for (const v of views) {
       const c = this.cams[v.i], self = c.mode === 2 && !this.joined ? this.plush[v.i].own : []; self.forEach(m => { m.visible = false; }); const o = this.joined ? c.look.clone().lerp(this.cams[1].look, 0.5) : c.look; this.aim(o, c.h, c.v.el); this.focus.z = c.mode === 2 ? 0.3 : 3.2; for (const m of this.veils) m.visible = c.look.z > m.position.z + 0.3 && c.cam.position.z > m.position.z + 1; this.lamplight(o); this.sky.position.copy(c.cam.position); this.skyBits.position.set(c.cam.position.x, c.cam.position.y * 0.6, c.cam.position.z);
       this.airU.px.value = v.h * this.stage.d / (2 * Math.tan(c.cam.fov * Math.PI / 360)); c.cam.updateMatrixWorld(); if (this.liquid) this.stage.mirror(this.scene, c.cam, v, this.liquid, this.lawn.concat(this.air, this.blobs, this.dots.mesh)); this.stage.draw(this.scene, c.cam, v, H, LITE ? this.sun2 : this.sun); self.forEach(m => { m.visible = true; });
