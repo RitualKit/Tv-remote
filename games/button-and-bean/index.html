@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Button and Bean</title>
+<meta name="claude:search" content="A cute 3D co-op platform puzzle game for two players sharing one screen. A plush bunny called Button and a plush frog called Bean run, jump and solve puzzles together in split screen across five worlds: a picnic meadow, a cocoa kitchen, a toy box, a moonlit forest and a starlight sky. Couch co-op with keyboard, gamepads or touch, in the spirit of It Takes Two.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grandstander:wght@600;800&family=Nunito:wght@600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="c" aria-label="Game view"></canvas>
+<div id="hud" hidden>
+  <div class="half" id="h0"><p class="hint"></p><i class="mate"></i></div>
+  <div class="half" id="h1"><p class="hint"></p><i class="mate"></i></div>
+  <div id="bar"><span id="coins"></span><button id="menu">Pause</button></div>
+  <div id="intro"><h2></h2><p></p><ul></ul></div>
+</div>
+<div id="touch" hidden></div>
+<main id="title">
+  <div class="panel">
+    <h1>Button and Bean</h1>
+    <p>Two plush friends, one broken music box. Five worlds to put it back together, and none of them can be crossed alone.</p>
+    <button id="play" class="big">Loading</button>
+    <div class="row"><button id="pick">Choose a world</button><button id="how">Controls</button><claude-share></claude-share></div>
+  </div>
+</main>
+<section id="worlds" class="sheet" hidden><div class="box"><h2>Choose a world</h2><div id="list"></div><button data-back>Back</button></div></section>
+<section id="controls" class="sheet" hidden><div class="box"><h2>Controls</h2><div id="keys"></div><p id="pads"></p><div class="row"><button id="swap">Swap gamepads</button><button data-back>Back</button></div></div></section>
+<section id="pause" class="sheet" hidden><div class="box small"><h2>Paused</h2><button id="resume" class="big">Keep playing</button><button id="regroup">Bring us back together</button><button id="restart">Start this world again</button><button id="how2">Controls</button><div class="row"><button id="snd" aria-pressed="true">Sound on</button><button id="mus" aria-pressed="true">Music on</button></div><button id="quit">Leave this world</button></div></section>
+<section id="won" class="sheet clear" hidden><div class="box small"><h2></h2><p id="stats"></p><div id="pieces"></div><button id="next" class="big">Next world</button><button id="again">Play this one again</button><button id="home">Back to the title</button></div></section>
+<script src="lib/three.min.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/levels.js"></script>
+<script src="js/shapes.js"></script>
+<script src="js/looks.js"></script>
+<script src="js/plush.js"></script>
+<script src="js/view.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/input.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
