@@ -75,9 +75,9 @@ class Lobby {
   peers(list) {
     const others = list.filter(p => !p.sameTab && p.kind === 'viewer' && p.presence && p.presence.bb === 2), me = this.me;
     this.hosts = others.filter(p => p.presence.role === 'host' && !p.presence.mate).map(p => ({ peer: p.peer, who: p.presence.who === 1 ? 1 : 0, mine: p.isMe }));
-    if (this.role === 'host' && (!this.mate || this.lost)) { const g = others.find(p => p.peer !== this.mate && p.presence.role === 'guest' && p.presence.host === me); if (g) { this.mate = g.peer; this.lost = 0; this.seenEm = null; this.seenCmd = 0; this.on.joined && this.on.joined(); this.say(); } }
+    if (this.role === 'host' && (!this.mate || this.lost)) { const g = others.find(p => p.peer !== this.mate && p.presence.role === 'guest' && p.presence.host === me); if (g) { this.mate = g.peer; this.lost = 0; this.seenEm = null; this.seenCmd = 0; this.say(); this.on.joined && this.on.joined(); this.say(); } }
     const m = this.mate && others.find(p => p.peer === this.mate);
-    if (this.role === 'guest' && this.want) { const h = others.find(p => p.peer === this.want); if (h && h.presence.mate === me && !this.mate) { this.mate = h.peer; this.who = h.presence.who === 1 ? 0 : 1; } else if (!h || (h.presence.mate && h.presence.mate !== me)) { if (!this.mate) { this.want = null; this.role = null; this.on.refused && this.on.refused(); this.say(); } } }
+    if (this.role === 'guest' && this.want) { const h = others.find(p => p.peer === this.want); if (h && h.presence.mate === me && !this.mate) { this.mate = h.peer; this.who = h.presence.who === 1 ? 0 : 1; } else if (!this.mate) { if (h) this.missed = 0; else if (!this.missed) this.missed = Date.now(); if (h ? h.presence.mate && h.presence.mate !== me : Date.now() - this.missed > 12000) { this.want = null; this.role = null; this.on.refused && this.on.refused(); this.say(); } } }
     if (m && this.mate && m.presence.role !== (this.role === 'host' ? 'guest' : 'host')) return this.gone(); // said goodbye
     if (this.mate && !m) { if (!this.lost) this.lost = Date.now(); } else if (m) { this.lost = 0; this.hear(m.presence); }
     this.on.change && this.on.change();
@@ -89,7 +89,7 @@ class Lobby {
     if (this.session && this.session.world && p.net) this.session.receive(p.net);
   }
   host(who) { this.role = 'host'; this.who = who; this.mate = this.want = null; this.start = null; this.say(); }
-  join(peer) { this.role = 'guest'; this.want = peer; this.mate = null; this.epoch = 0; this.say(); this.peers(this.room.peers()); }
+  join(peer) { this.missed = 0; this.role = 'guest'; this.want = peer; this.mate = null; this.epoch = 0; this.say(); this.peers(this.room.peers()); }
   launch(l, keep) { this.epoch++; this.start = { e: this.epoch, l, k: keep || null }; this.session = new Session(this.who); this.on.start(this.session, l, this.epoch, keep || null); this.say(); }
   ask(what, arg) { if (this.role === 'host') this.on.command(what, arg || 0); else { this.cmd = [this.cmd[0] + 1, what, arg || 0]; this.say(); } }
   gone() { this.lost = 0; this.mate = null; if (this.role === 'guest') this.role = this.want = null; this.session = null; this.start = null; this.say(); this.on.left && this.on.left(); }
@@ -97,6 +97,7 @@ class Lobby {
   leave() { this.role = this.mate = this.want = this.session = this.start = null; this.lost = 0; this.say(); }
   say() { this.last = Date.now(); const s = this.session; Promise.resolve(this.room.presence({ bb: 2, role: this.role, who: this.who, host: this.want || null, mate: this.mate, start: this.start, cmd: this.cmd, pause: this.pausing, em: this.em, net: s && s.world && this.mate ? s.message() : null })).catch(() => {}); }
   tick() {
+    if (this.missed && this.want && !this.mate && Date.now() - this.missed > 12000) this.peers(this.room.peers());
     if (this.lost && Date.now() - this.lost > (this.role === 'host' ? 5000 : 12000)) this.gone();
     if (!this.dead && this.role && Date.now() - this.last >= (this.session ? 30 : 700)) this.say();
   }

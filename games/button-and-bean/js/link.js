@@ -6,7 +6,7 @@
 const ABC = 'ABCDEFGHJKLMNPRTUVWXYZ34679', LEN = 5, PRE = 'button-and-bean-'; // no letters that look alike
 const rnd = n => Array.from(crypto.getRandomValues(new Uint32Array(n)), v => ABC[v % ABC.length]).join('');
 const clean = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, LEN), valid = s => s.length === LEN && [...s].every(c => ABC.includes(c));
-const QUIET = 2500, DEAD = 8000; // ms without a word: not here just now, gone
+const QUIET = 5000, DEAD = 16000; // ms without a word: not here just now, gone. Loading a world can keep a slow device silent for some seconds.
 
 class Link {
   constructor() {
@@ -48,7 +48,8 @@ class Link {
     const end = () => { const c = this.conns.get(id); if (c && c.conn === conn) { this.conns.delete(id); this.redial = 0; this.tell(); } if (this.pend === conn) this.pend = null; }; conn.on('close', end); conn.on('error', end);
   }
   beat() {
-    if (!this.role) return; const now = Date.now(); if (now - this.sent > 400) this.send();
+    const now = Date.now(), froze = now - (this.beaten || now); this.beaten = now; if (froze > 700) for (const c of this.conns.values()) c.at = Math.min(now, c.at + froze); // it was us who were not listening
+    if (!this.role) return; if (now - this.sent > 400) this.send();
     for (const c of [...this.conns.values()]) if (c.at && now - c.at > DEAD) c.conn.close();
     if (this.peers().map(p => p.peer).join() !== this.was) this.tell(); if (this.role === 'guest' && !this.conns.size && now > this.redial) this.knock();
   }
